@@ -87,6 +87,87 @@ def candidates(db):
     return {r["id"]: dict(r) for r in db.all("SELECT * FROM candidates")}
 
 
+# ---- music: one work per artist ------------------------------------------------------------------------
+
+def listen(artist, track="a song", at="2026-11-01T00:00:00.000Z"):
+    return {"mediaKind": "music", "title": track, "status": "listened", "occurredAt": at, "rating": None, "source": "statsfm",
+            "extra": {"artist": artist, "album": "x"}}
+
+
+def test_songs_become_one_target_per_lead_artist(owner, web):
+    rows = [listen("ヨルシカ", f"t{i}") for i in range(3)] + [listen("Ryuichi Sakamoto, Célimène Daudet"), listen("Ryuichi Sakamoto"),
+            listen("Revo, Revo"), listen("", "no artist")]
+    got = {t["title"]: t for t in feed.build_targets(rows)}
+    assert set(got) == {"ヨルシカ", "Ryuichi Sakamoto", "Revo"}, "guests are not artists of their own; a blank credit is skipped"
+    assert got["ヨルシカ"]["plays"] == 3 and got["Ryuichi Sakamoto"]["plays"] == 2
+    assert got["Revo"]["kind"] == "music" and got["Revo"]["key"] == "music:revo"
+
+
+def test_history_includes_music(owner, web):
+    web.activities = [listen("A"), listen("B")]
+    assert len(run(feed.fetch_history(owner.app.state.discover))) == 2
+
+
+def test_an_artist_heard_often_and_lately_comes_before_one_heard_once_long_ago():
+    often = {"kind": "music", "plays": 450, "last_at": "2026-11-10T00:00:00Z", "rating": None}
+    once_old = {"kind": "music", "plays": 1, "last_at": "2025-01-01T00:00:00Z", "rating": None}
+    once_new = {"kind": "music", "plays": 1, "last_at": "2026-11-10T00:00:00Z", "rating": None}
+    p = lambda t: feed.priority(t, TODAY)
+    assert p(often) > p(once_new) > p(once_old)
+
+
+def test_music_is_never_skipped_as_too_generic():
+    assert feed.too_generic("Ado", "music") is False and feed.too_generic("ヨルシカ", "music") is False
+    assert feed.too_generic("Escape", "movie") is True
+
+
+def artist(name):
+    return {"key": f"music:{name.lower()}", "title": name, "kind": "music"}
+
+
+def test_an_artist_with_a_tag_of_their_own_gets_danbooru_art_and_wallhaven_for_a_distinctive_name(owner, web, db):
+    web.tags["daft_punk"] = {"name": "daft_punk", "category": 3, "post_count": 111}
+    res = run(feed.scan_target(owner.app.state.discover, artist("Daft Punk")))
+    got = candidates(db)
+    assert set(got) == {"danbooru:7", "wallhaven:aaa111", "wallhaven:bbb222"} and res["found"] == 3
+    assert all(c["work_kind"] == "music" and c["work_query"] == "Daft Punk" for c in got.values())
+    assert got["danbooru:7"]["artist"] == "some_artist"
+    assert web.wh_queries == ["Daft Punk"]
+
+
+def test_a_name_that_is_also_an_ordinary_tag_is_not_taken_for_the_band(owner, web, db):
+    web.tags["queen"] = {"name": "queen", "category": 0, "post_count": 991}     # the chess piece, not the band
+    res = run(feed.scan_target(owner.app.state.discover, artist("Queen")))
+    assert res["found"] == 0 and candidates(db) == {}
+    assert web.wh_queries == [], "no tag, so Wallhaven is not asked either"
+    assert not any("/posts.json" in c for c in web.calls)
+
+
+def test_a_japanese_name_is_found_through_the_wiki_other_names_and_is_not_searched_on_wallhaven(owner, web, db):
+    web.wikis["ヨルシカ"] = ["yorushika"]
+    web.tags["yorushika"] = {"name": "yorushika", "category": 3, "post_count": 15}
+    res = run(feed.scan_target(owner.app.state.discover, artist("ヨルシカ")))
+    assert set(candidates(db)) == {"danbooru:7"} and res["found"] == 1
+    assert web.wh_queries == [], "Wallhaven's tags are English"
+
+
+def test_a_short_one_word_name_gets_danbooru_only_and_a_wiki_page_that_is_not_a_tag_is_ignored(owner, web, db):
+    web.wikis["Ado"] = ["not_a_tag", "ado_(utaite)"]
+    web.tags["ado_(utaite)"] = {"name": "ado_(utaite)", "category": 3, "post_count": 4547}
+    run(feed.scan_target(owner.app.state.discover, artist("Ado")))
+    assert set(candidates(db)) == {"danbooru:7"} and web.wh_queries == []
+    web.wikis["Foo Bar"] = ["foo_bar_(character)"]
+    web.tags["foo_bar_(character)"] = {"name": "foo_bar_(character)", "category": 4, "post_count": 90}   # a character
+    assert run(feed.scan_target(owner.app.state.discover, artist("Foo Bar")))["found"] == 0
+
+
+def test_music_found_in_the_feed_is_labelled_with_its_kind(owner, web, db):
+    web.tags["daft_punk"] = {"name": "daft_punk", "category": 3, "post_count": 111}
+    run(feed.scan_target(owner.app.state.discover, artist("Daft Punk")))
+    target(db, "Daft Punk")
+    assert {i["kind"] for i in owner.get("/api/discover/feed?kind=music").json()["items"]} == {"music"}
+
+
 def test_a_scan_stores_the_usable_pictures_of_a_game(owner, web, db):
     have = add_image(owner, "mine", seed=11, works=["celeste"])
     web.images[WH_THUMB] = encode(have.resize((200, 125)), "JPEG", quality=60)                 # already in the collection
@@ -376,6 +457,28 @@ def test_rejecting_many_needs_a_login(client, db):
     cid = cand(db, "Celeste", 10)
     assert client.post("/api/discover/reject", json={"ids": [cid]}).status_code == 401
     assert db.one("SELECT status FROM candidates WHERE id=?", (cid,))["status"] == "new"
+
+
+def test_a_rejection_can_be_undone_but_an_accepted_picture_cannot_be_unmade(owner, db):
+    target(db, "Celeste")
+    a, b = cand(db, "Celeste", 10), cand(db, "Celeste", 20)
+    taken = cand(db, "Celeste", 30, status="accepted")
+    new = cand(db, "Celeste", 40)
+    owner.post("/api/discover/reject", json={"ids": [a, b]})
+    r = owner.post("/api/discover/restore", json={"ids": [a, taken, new, "steam:nope"]})
+    assert r.json() == {"restored": 1}, "only the rejected one among those listed"
+    status = {c["id"]: c["status"] for c in db.all("SELECT id, status FROM candidates")}
+    assert (status[a], status[b], status[taken], status[new]) == ("new", "rejected", "accepted", "new")
+    assert db.one("SELECT decided_at FROM candidates WHERE id=?", (a,))["decided_at"] is None
+    assert a in [i["id"] for i in owner.get("/api/discover/feed").json()["items"]], "a rescued picture is back in the feed"
+    assert owner.post("/api/discover/restore", json={"ids": []}).status_code == 422
+
+
+def test_restoring_needs_a_login(client, db):
+    target(db, "Celeste")
+    cid = cand(db, "Celeste", 10, status="rejected")
+    assert client.post("/api/discover/restore", json={"ids": [cid]}).status_code == 401
+    assert db.one("SELECT status FROM candidates WHERE id=?", (cid,))["status"] == "rejected"
 
 
 def test_accepting_from_the_feed_imports_the_picture_and_rejecting_is_remembered(owner, web, db):

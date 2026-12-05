@@ -27,14 +27,15 @@ import httpx
 
 from . import imaging
 from .db import Database, now
-from .discover import State, search_all
+from .discover import State, annotate, search_all
+from .sources import danbooru, wallhaven
 from .sources.base import SourceError, norm
 
 log = logging.getLogger("afterimage.feed")
 
-KINDS = ("game", "movie", "show", "anime", "manga", "book")
+KINDS = ("game", "movie", "show", "anime", "manga", "book", "music")
 QUEUED = {"planned", "plantowatch", "to-read"}           # wanted, not seen yet
-KIND_WEIGHT = {"game": 1.0, "anime": 1.0, "movie": 0.85, "show": 0.85, "manga": 0.6, "book": 0.4}
+KIND_WEIGHT = {"game": 1.0, "anime": 1.0, "music": 0.8, "movie": 0.85, "show": 0.85, "manga": 0.6, "book": 0.4}
 SOURCES_BY_KIND = {
     "game": ["steam", "wallhaven", "danbooru"],
     "anime": ["wallhaven", "danbooru"],
@@ -73,11 +74,23 @@ async def fetch_history(st: State, page_size: int = 500, max_pages: int = 40) ->
     return rows
 
 
+def lead_artist(credit: str) -> str:
+    """"Ryuichi Sakamoto, Célimène Daudet" -> "Ryuichi Sakamoto": the first credited name is the act; the rest are guests."""
+    return credit.split(",")[0].strip()
+
+
+def work_title(r: dict) -> str:
+    """What a history row is "of". A song belongs to its artist (a track title finds nothing on image sites)."""
+    if r.get("mediaKind") == "music":
+        return lead_artist(str((r.get("extra") or {}).get("artist") or ""))
+    return (r.get("title") or "").strip()
+
+
 def build_targets(rows: list[dict]) -> list[dict]:
-    """One target per work. A work counts as seen unless every entry for it is queued."""
+    """One target per work (per artist for music). A work counts as seen unless every entry for it is queued."""
     groups: dict[str, list[dict]] = {}
     for r in rows:
-        kind, title = r.get("mediaKind"), (r.get("title") or "").strip()
+        kind, title = r.get("mediaKind"), work_title(r)
         if kind in KINDS and title:
             groups.setdefault(f"{kind}:{norm(title)}", []).append(r)
     out = []
@@ -88,7 +101,7 @@ def build_targets(rows: list[dict]) -> list[dict]:
         dated = sorted((e for e in seen if (e.get("occurredAt") or "")[:4].isdigit()), key=lambda e: e["occurredAt"])
         ratings = [e["rating"]["value"] / e["rating"]["scale"] for e in seen if e.get("rating") and e["rating"].get("scale")]
         newest = dated[-1] if dated else seen[0]
-        out.append({"key": key, "title": newest["title"].strip(), "kind": newest["mediaKind"],
+        out.append({"key": key, "title": work_title(newest), "kind": newest["mediaKind"],
                     "last_at": dated[-1]["occurredAt"] if dated else None,
                     "rating": max(ratings) if ratings else None, "plays": len(seen)})
     return out
@@ -103,6 +116,9 @@ def priority(t: dict, today: datetime | None = None) -> float:
             days = max(0.0, (today - datetime.fromisoformat(t["last_at"].replace("Z", "+00:00"))).days)
         except ValueError:
             pass
+    if t["kind"] == "music":     # no ratings; a band heard 452 times matters more than one heard once
+        loved = min(math.log10(max(t.get("plays", 1), 1)) / 2.5, 1.0)
+        return round(KIND_WEIGHT["music"] * (0.55 * loved + 0.45 * math.exp(-days / 90)), 4)
     rating = t["rating"] if t.get("rating") is not None else 0.55
     return round(KIND_WEIGHT.get(t["kind"], 0.5) * (0.4 * rating + 0.5 * math.exp(-days / 900) + 0.1 * min(t.get("plays", 1) / 5, 1)), 4)
 
@@ -124,6 +140,8 @@ def sync_targets(db: Database, targets: list[dict], today: datetime | None = Non
 def too_generic(title: str, kind: str) -> bool:
     """A single common word ("Escape", "Dark") matches unrelated art on image sites. A distinctive
     game or anime name is fine as one word; movie, show and book titles are not."""
+    if kind == "music":      # an artist is only searched after Danbooru confirms it has a tag of its own, which is the check
+        return False
     words = title.replace(":", " ").split()
     if len(words) >= 2:
         return False
@@ -146,6 +164,8 @@ def query_variants(title: str) -> list[str]:
 async def scan_target(st: State, t: dict) -> dict[str, Any]:
     """Search the importable sources for one work and store the usable results as candidates."""
     kind = t["kind"]
+    if kind == "music":
+        return await scan_music(st, t)
     sources = SOURCES_BY_KIND.get(kind, ["wallhaven"])
     kept: dict[str, dict] = {}
     ok_any = False
@@ -166,7 +186,39 @@ async def scan_target(st: State, t: dict) -> dict[str, Any]:
                         count[name] += 1
     if not ok_any:
         raise SourceError("every source failed: " + "; ".join(f"{k}: {v}" for k, v in status.items()))
+    return {"found": _store(st, t, kept), "sources": status}
 
+
+async def scan_music(st: State, t: dict) -> dict[str, Any]:
+    """An artist: pictures only if Danbooru has a tag of its own for them (checked strictly), plus Wallhaven for a name
+    distinctive enough to search there. Artists without a tag get nothing rather than unrelated pictures."""
+    name = t["title"]
+    tag = await danbooru.find_artist_tag(st.http, name)
+    if not tag:
+        return {"found": 0, "sources": {"danbooru": "no tag for this artist"}}
+    found: list[Any] = []
+    status: dict[str, str] = {}
+    ok_any = False
+    try:
+        found += await danbooru.posts_for_tag(st.http, tag, limit=SCAN_LIMIT)
+        status["danbooru"] = "ok"; ok_any = True
+    except SourceError as e:
+        status["danbooru"] = str(e)
+    if name.isascii() and not too_generic(name, "game"):      # Wallhaven tags are English; a one-word short name is noise
+        try:
+            found += await wallhaven.search(st.http, name, limit=SCAN_LIMIT)
+            status["wallhaven"] = "ok"; ok_any = True
+        except SourceError as e:
+            status["wallhaven"] = str(e)
+    if not ok_any:
+        raise SourceError("every source failed: " + "; ".join(f"{k}: {v}" for k, v in status.items()))
+    kept = {i["id"]: i for i in await annotate(st, found)
+            if i["importable"] and not (i["imported"] or i["decided"] or i["have"] or i["similar"])}
+    return {"found": _store(st, t, kept), "sources": status}
+
+
+def _store(st: State, t: dict, kept: dict[str, dict]) -> int:
+    kind = t["kind"]
     per_source: dict[str, int] = {}
     inserted = 0
     stamp = now()
@@ -182,7 +234,7 @@ async def scan_target(st: State, t: dict) -> dict[str, Any]:
             if n:
                 inserted += 1
                 per_source[it["source"]] = per_source.get(it["source"], 0) + 1
-    return {"found": inserted, "sources": status}
+    return inserted
 
 
 def next_target(db: Database, rescan_days: int = 21):

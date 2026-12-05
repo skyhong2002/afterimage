@@ -30,6 +30,8 @@ class Web:
         self.activities: list[dict] = []      # infovore's persisted history
         self.wh_empty: set[str] = set()       # Wallhaven queries that find nothing
         self.wh_queries: list[str] = []
+        self.tags: dict[str, dict] = {}       # Danbooru tags by exact name (for `search[name]` lookups)
+        self.wikis: dict[str, list[str]] = {}  # Danbooru wiki "other names" -> wiki page titles
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         url = str(req.url)
@@ -63,6 +65,11 @@ class Web:
         if host == "store.steampowered.com" and "appdetails" in path:
             return httpx.Response(200, json={"123": {"success": True, "data": {"name": "Celeste", "background_raw": "https://shared.akamai.steamstatic.com/bg.jpg?t=1",
                                                     "screenshots": [{"id": 0, "path_thumbnail": STEAM_THUMB, "path_full": STEAM_SHOT}]}}})
+        if host == "danbooru.donmai.us" and path == "/wiki_pages.json":
+            return httpx.Response(200, json=[{"title": t} for t in self.wikis.get(req.url.params.get("search[other_names_match]", ""), [])])
+        if host == "danbooru.donmai.us" and path == "/tags.json" and "search[name]" in req.url.params:
+            t = self.tags.get(req.url.params["search[name]"])
+            return httpx.Response(200, json=[t] if t else [])
         if host == "danbooru.donmai.us" and path == "/tags.json":
             return httpx.Response(200, json=[{"name": "celeste", "category": 3, "post_count": 5}])
         if host == "danbooru.donmai.us" and path == "/posts.json":

@@ -13,7 +13,9 @@ FastAPI + SQLite（`service/afterimage`），前端是 Astro 建出來的靜態�
 - **發掘**：`/discover` 一打開就是「推薦」：從你**所有看過的作品**（不是只有近期）找來的圖，跨作品混合、依你多可能想要排序，
   往下捲會一直載入。每張可以 `✓ 加入` 或 `✗`；點圖開大圖，`A` 加入、`R` 不要、`← →` 切換。
   可以按作品類型、來源、裝置篩選，或只看「還沒有桌布的作品」，點作品名稱只看那一部。
-  頁面上方是掃描進度。「搜尋」分頁是手動查一部作品（含 TMDB 劇照預覽）。
+  頁面上方是掃描進度。
+  **看過的自動略過**（預設開，可關）：圖在畫面上停留約 0.8 秒、露出 6 成以上才算「看過」，之後被捲到畫面上方就自動標成不要；
+  快速滑過的不算。被略過的圖不會消失，只是變淡，按「救回來」就還原。「搜尋」分頁是手動查一部作品（含 TMDB 劇照預覽）。
 
 ## 資料在哪
 
@@ -31,11 +33,14 @@ git 只放程式。`catalog/` 是搬進資料庫之前的 YAML 快照，只作�
 
 ## 發掘的運作
 
-1. **作品清單**：從 Infovore 的 `GET /api/activities.json` 讀出全部歷史（遊戲、電影、影集、動畫、漫畫、書，音樂不算），
+1. **作品清單**：從 Infovore 的 `GET /api/activities.json` 讀出全部歷史（遊戲、電影、影集、動畫、漫畫、書、音樂；`event` 目前只有 3 筆，不掃），
    每部作品一筆。只有「排隊中」（`planned`、`plantowatch`、`to-read`）而沒看過的不算。2026-11-17 是 635 部。
    動畫和漫畫各只有 20 部，因為 Infovore 的 Kitsu 來源本身只抓每種狀態最近 10 筆。
 2. **背景掃描**（`feed.py` 的 `Scanner`，隨服務啟動，`AFTERIMAGE_SCANNER=0` 可關）：依優先度（評分、最近玩過、玩幾次）
-   由高到低，每部作品查 Steam（遊戲）、Wallhaven、Danbooru（遊戲和動畫），標題找不到再試去掉副標題和版本字樣的寫法
+   由高到低，**音樂**以歌手為單位（一首歌的掛名取第一位，`A, B` 算 A）：只有 Danbooru 有該歌手專屬的版權標籤時才抓圖
+   （先試名字當標籤，再試標籤 wiki 上的別名，所以 `ヨルシカ` 找得到 `yorushika`；`Queen` 這種同時是一般標籤的名字會被擋掉），
+   名字夠獨特的英文歌手再用 Wallhaven 補查。找不到標籤的歌手寧可沒有圖，也不放不相干的。
+   每部作品查 Steam（遊戲）、Wallhaven、Danbooru（遊戲和動畫），標題找不到再試去掉副標題和版本字樣的寫法
    （`Persona 5 Royal` → `Persona 5`），把可匯入的圖存成候選。每部約 4–12 秒，全部約 1–2 小時；可以中途重啟，
    從資料庫接續。每 21 天重掃，每 12 小時重讀歷史。太泛的單字標題（例如電影 `Escape`）會略過。
    一部作品連續失敗 3 次就放棄（寫進 `targets.note`），不會卡住後面的。
@@ -126,7 +131,7 @@ uv run --directory service python -m afterimage.backup restore --repo /tmp/resto
 `GET /api/discover/search`、`POST /api/discover/import`、`GET /api/discover/gaps`、
 `GET /api/discover/feed`（`limit` `offset` `kind` `source` `device` `work` `uncovered`）、`GET /api/discover/progress`、
 `POST /api/discover/run`（`?refresh=true` 叫掃描器立刻醒來並重讀歷史）、`GET /api/discover/img?u=`、
-`POST /api/discover/feed/<id>/accept|reject`、`POST /api/discover/reject`（body `{"ids": [...]}`，一次最多 500 個，
+`POST /api/discover/feed/<id>/accept|reject`、`POST /api/discover/restore`（還原被略過的，同樣只動你列出的已拒絕項）、`POST /api/discover/reject`（body `{"ids": [...]}`，一次最多 500 個，
 只會把你列出的、還沒決定的標成不要；頁面上的「看過的 N 張全部不要」按鈕用它）、`GET /api/admin/backup`。
 
 ## 開發與測試
