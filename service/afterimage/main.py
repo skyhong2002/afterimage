@@ -324,6 +324,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ids).rowcount
         return {"rejected": n}
 
+    @app.post("/api/discover/restore", dependencies=owner)
+    def restore_many(body: RejectManyBody, request: Request):
+        """Undo a rejection (the "rescue" button on a skipped card). Only rejected candidates change; accepted ones stay accepted."""
+        db = db_of(request)
+        ids = list(dict.fromkeys(body.ids))
+        with db.tx() as c:
+            n = c.execute(
+                f"UPDATE candidates SET status='new', decided_at=NULL WHERE status='rejected' AND id IN ({','.join('?' * len(ids))})",
+                ids).rowcount
+        return {"restored": n}
+
     @app.get("/api/admin/backup", dependencies=owner)
     def backup_status(request: Request):
         """What the last off-site backup run reported (written by `python -m afterimage.backup run`)."""

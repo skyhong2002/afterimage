@@ -37,10 +37,40 @@ async def find_tag(client: httpx.AsyncClient, title: str) -> str | None:
     return tags[0]["name"] if tags[0].get("category") == 3 else None
 
 
+async def _is_copyright_tag(client: httpx.AsyncClient, name: str) -> tuple[str, int] | None:
+    tags = await get_json(client, f"{BASE}/tags.json", params={"search[name]": name})
+    for t in tags if isinstance(tags, list) else []:
+        if t.get("name") == name and t.get("category") == 3 and (t.get("post_count") or 0) > 0:
+            return name, t["post_count"]
+    return None
+
+
+async def find_artist_tag(client: httpx.AsyncClient, name: str) -> str | None:
+    """The copyright tag of a musician or band, or None. Strict on purpose: a name like "Queen" is also an ordinary
+    tag, and a near match would pull in unrelated pictures. Tries the name as a tag, then the names fans wrote on
+    the tag's wiki page (so "ヨルシカ" finds `yorushika`)."""
+    guess = tag_guess(name) if name.isascii() else ""
+    if guess:
+        hit = await _is_copyright_tag(client, guess)
+        if hit:
+            return hit[0]
+    wikis = await get_json(client, f"{BASE}/wiki_pages.json", params={"search[other_names_match]": name.strip(), "limit": 3})
+    best: tuple[str, int] | None = None
+    for w in wikis if isinstance(wikis, list) else []:
+        hit = await _is_copyright_tag(client, w.get("title") or "")
+        if hit and (best is None or hit[1] > best[1]):
+            best = hit
+    return best[0] if best else None
+
+
 async def search(client: httpx.AsyncClient, title: str, *, device: str = "desktop", limit: int = 12, **_) -> list[Found]:
     tag = await find_tag(client, title)
     if not tag:
         return []
+    return await posts_for_tag(client, tag, device=device, limit=limit)
+
+
+async def posts_for_tag(client: httpx.AsyncClient, tag: str, *, device: str = "desktop", limit: int = 12) -> list[Found]:
     posts = await get_json(client, f"{BASE}/posts.json", params={"tags": f"{tag} rating:g", "limit": 60})
     out: list[Found] = []
     for p in sorted((p for p in posts if isinstance(p, dict)), key=lambda p: -(p.get("fav_count") or 0)):

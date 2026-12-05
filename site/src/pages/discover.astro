@@ -40,6 +40,7 @@
           <option value="">桌面和手機</option><option value="desktop">桌面</option><option value="phone">手機</option>
         </select>
         <label class="check"><input id="f-uncovered" type="checkbox" /> 只看還沒有桌布的作品</label>
+        <label class="check" title="停在畫面上看過、再往下捲走的圖,會自動標成「不要」。快速滑過的不算。被略過的圖會變淡,可以按「救回來」。"><input id="f-autoskip" type="checkbox" checked /> 看過的自動略過</label>
         <button id="f-work" type="button" class="chip" hidden></button>
       </section>
 
@@ -110,7 +111,7 @@
         return data;
       }
       const SOURCE_NAME: Record<string, string> = { steam: 'Steam', wallhaven: 'Wallhaven', danbooru: 'Danbooru', anilist: 'AniList', tmdb: 'TMDB' };
-      const KIND_NAME: Record<string, string> = { game: '遊戲', movie: '電影', show: '影集', anime: '動畫', book: '書/漫畫' };
+      const KIND_NAME: Record<string, string> = { music: '音樂', game: '遊戲', movie: '電影', show: '影集', anime: '動畫', book: '書/漫畫' };
       // Danbooru's image host refuses browsers hotlinking from another site, so those go through our server
       const via = (u: string) => (u.includes('.donmai.us/') ? `/api/discover/img?u=${encodeURIComponent(u)}` : u);
       const img = (src: string, alt = '') => el('img', { src: via(src), alt, loading: 'lazy', referrerPolicy: 'no-referrer' }) as HTMLImageElement;
@@ -154,7 +155,7 @@
           const fresh = page.items.filter((c) => !seen.has(c.id));
           for (const c of fresh) {
             seen.add(c.id); items.push(c); undecidedShown++;
-            const node = card(c); cards.set(c.id, node); $('grid').append(node);
+            const node = card(c); node.dataset.id = c.id; cards.set(c.id, node); $('grid').append(node); watcher.observe(node);
           }
           exhausted = page.items.length < 36;
           emptyNote();
@@ -172,6 +173,8 @@
       }
 
       function reload() {
+        flushSkips();
+        watcher.disconnect(); for (const t of dwell.values()) clearTimeout(t); dwell.clear(); looked.clear(); passed.clear();
         items.length = 0; seen.clear(); cards.clear(); undecidedShown = 0; exhausted = false; $('grid').replaceChildren();
         const w = $('f-work') as HTMLButtonElement;
         w.hidden = !filters.work; w.textContent = filters.work ? `${filters.work}  ×` : '';
@@ -181,7 +184,7 @@
       function remove(c: Cand) {
         const node = cards.get(c.id);
         cards.delete(c.id); undecidedShown = Math.max(0, undecidedShown - 1); decidedCount++;
-        if (node) { node.classList.add('gone'); setTimeout(() => node.remove(), 220); }
+        if (node) { watcher.unobserve(node); node.classList.add('gone'); setTimeout(() => node.remove(), 220); }
         emptyNote();
       }
 
@@ -206,6 +209,69 @@
           if ((e as Error).message !== 'unauthorized') note((e as Error).message);
           return false;
         }
+      }
+
+      // ---- looked at and scrolled past = skipped ----
+      // A card counts as looked at after it has been mostly on screen for DWELL_MS (and the tab was visible). When a looked-at
+      // card then leaves through the top of the screen it is rejected, in batches. Cards are never removed from the page, only
+      // dimmed with a rescue button, so nothing jumps and a mistake costs one click. Fast scrolling does not count.
+      const DWELL_MS = 800;
+      const skipOn = () => ($('f-autoskip') as HTMLInputElement).checked;
+      const dwell = new Map<string, number>();
+      const looked = new Set<string>();
+      const passed = new Set<string>();
+      let skipTimer = 0, skipped = 0;
+      const watcher = new IntersectionObserver((entries) => {
+        for (const e of entries) {
+          const id = (e.target as HTMLElement).dataset.id!;
+          const inView = e.intersectionRatio >= 0.6;
+          if (inView) {
+            if (!dwell.has(id) && !looked.has(id)) {
+              dwell.set(id, window.setTimeout(() => { dwell.delete(id); if (document.visibilityState === 'visible') looked.add(id); }, DWELL_MS));
+            }
+          } else {
+            clearTimeout(dwell.get(id)); dwell.delete(id);
+            if (e.intersectionRatio === 0 && e.boundingClientRect.bottom <= 0 && looked.has(id) && cards.has(id) && skipOn()) {
+              passed.add(id);
+              clearTimeout(skipTimer); skipTimer = window.setTimeout(() => flushSkips(), 1500);
+            }
+          }
+        }
+      }, { threshold: [0, 0.6] });
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { for (const t of dwell.values()) clearTimeout(t); dwell.clear(); flushSkips(true); } });
+      addEventListener('pagehide', () => flushSkips(true));
+
+      function flushSkips(leaving = false) {
+        clearTimeout(skipTimer);
+        const list = items.filter((c) => passed.has(c.id) && cards.has(c.id));
+        passed.clear();
+        if (!list.length) return;
+        const body = JSON.stringify({ ids: list.map((c) => c.id) });
+        if (leaving) { fetch('/api/discover/reject', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true }).catch(() => {}); return; }
+        api('/api/discover/reject', 'POST', { ids: list.map((c) => c.id) }).then(() => {
+          for (const c of list) markSkipped(c);
+        }).catch((e) => { if ((e as Error).message !== 'unauthorized') $('feed-status').textContent = `自動略過沒有成功:${(e as Error).message}`; });
+      }
+
+      function markSkipped(c: Cand) {
+        const node = cards.get(c.id);
+        if (!node) return;
+        cards.delete(c.id); undecidedShown = Math.max(0, undecidedShown - 1); decidedCount++; skipped++;
+        watcher.unobserve(node); looked.delete(c.id);
+        node.classList.add('skipped');
+        const undo = el('button', { type: 'button', className: 'rescue', textContent: '已略過 · 救回來' });
+        undo.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          try {
+            await api('/api/discover/restore', 'POST', { ids: [c.id] });
+            node.classList.remove('skipped'); undo.remove();
+            cards.set(c.id, node); undecidedShown++; decidedCount = Math.max(0, decidedCount - 1); skipped = Math.max(0, skipped - 1);
+            watcher.observe(node);
+            emptyNote();
+          } catch (e) { if ((e as Error).message !== 'unauthorized') undo.textContent = `失敗:${(e as Error).message}`; }
+        });
+        node.append(undo);
+        emptyNote();
       }
 
       // ---- "reject everything I have looked at" ----
@@ -485,6 +551,10 @@
       #sweep-bar[hidden] { display: none; }
       #sweep { pointer-events: auto; padding: 10px 22px; border-radius: 999px; box-shadow: 0 4px 18px #000a; background: #2a1215; }
       .card.gone { opacity: 0; transform: scale(.96); }
+      .card.skipped { cursor: default; }
+      .card.skipped > img, .card.skipped .meta { opacity: .3; pointer-events: none; }
+      .card.skipped .acts { visibility: hidden; }
+      .rescue { position: absolute; top: 40%; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; background: #000c; opacity: 1; z-index: 2; }
       .card.busy { opacity: .55; pointer-events: none; }
       .card > img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; display: block; background: #000; }
       .card .meta { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px 6px; font-size: 12px; }
