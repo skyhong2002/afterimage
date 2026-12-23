@@ -1,5 +1,5 @@
 // The collection: filtering the wall, wandering from one picture to the next, and the owner's review.
-import { $, api, el, expired, explain, isOwner, onSwipe, stateBlock, toast } from './ui';
+import { $, api, el, expired, explain, isOwner, onSwipe, pictureMode, stateBlock, toast } from './ui';
 
 type Item = {
   id: string; caption: string; device: string; w: number; h: number; mb: number; src: string; raw: string;
@@ -160,7 +160,7 @@ function layout() {
   if (!narrow.matches || !cards.length) return;
   const shown = cards.filter((c) => !c.a.hidden);
   if (!shown.length) return;
-  const w = shown[0].a.clientWidth, extra = shown[0].cap.offsetHeight + 14;
+  const w = shown[0].a.clientWidth, extra = shown[0].cap.offsetHeight + 12;
   for (const c of shown) c.a.style.gridRowEnd = `span ${Math.ceil((w * c.it.h) / c.it.w + extra)}`;
 }
 addEventListener('resize', layout);
@@ -202,20 +202,23 @@ function relatedOf(it: Item, m: Mode): Item[] {
 }
 
 // ================= the viewer =================
-// fresh: start a new wander (a picture on the wall, the arrow keys). assoc: follow an association, remembered in the trail.
-function go(it: Item, via: 'fresh' | 'assoc') {
-  if (via === 'assoc' && current) { trail.push(current); if (trail.length > 14) trail.shift(); }
+// fresh: start a new wander from the wall. assoc: follow an association, remembered in the trail.
+// step: the arrow keys. They leave a trail where it is, and the picture it had led to becomes its last stop.
+let wandering = false;
+function go(it: Item, via: 'fresh' | 'assoc' | 'step') {
+  if (current && (via === 'assoc' || (via === 'step' && wandering))) { trail.push(current); if (trail.length > 14) trail.shift(); }
   if (via === 'fresh') trail = [];
+  wandering = via === 'assoc';
   if (!box.open) { const v = visible(); queue = v.includes(it) ? v : items; }
   if (current !== it) resetNewWork();
   const at = queue.indexOf(it);
   if (at >= 0) pos = at;
   show(it);
 }
-function back() { const prev = trail.pop(); if (prev) { resetNewWork(); show(prev); } }
+function back() { const prev = trail.pop(); if (prev && leaveNewWork()) { wandering = trail.length > 0; show(prev); } else if (prev) trail.push(prev); }
 function step(d: number) {
   if (!current || !queue.length) return;
-  go(queue[(pos + d + queue.length) % queue.length], 'fresh');
+  if (leaveNewWork()) go(queue[(pos + d + queue.length) % queue.length], 'step');
 }
 
 let shownId = '';
@@ -235,12 +238,15 @@ function loadPicture(it: Item) {
 function show(it: Item) {
   current = it;
   const fresh = shownId !== it.id || !box.open;
-  if (fresh) { shownId = it.id; loadPicture(it); }
+  if (fresh) {
+    shownId = it.id; loadPicture(it);
+    if (!failed) $('rv-save').textContent = unsaved ? '上一張儲存中…' : '';
+  }
   $('lb-pos').textContent = queue[pos] === it ? `${pos + 1} / ${queue.length}` : '沿著聯想';
   $('prev').hidden = $('next').hidden = queue.length < 2;
   $('lb-cap').textContent = it.caption;
   $('lb-meta').textContent = `${it.device === 'phone' ? '手機' : '桌面'} · ${it.w}×${it.h}`;
-  $<HTMLAnchorElement>('lb-open').href = it.raw;
+  $<HTMLAnchorElement>('lb-open').href = $<HTMLAnchorElement>('lb-save').href = it.raw;
   $('lb-size').textContent = `${it.mb} MB`;
   $('lb-pal').replaceChildren(...it.palette.map((c) => { const s = el('i', { title: c }); s.style.background = c; return s; }));
 
@@ -259,13 +265,13 @@ function show(it: Item) {
   $('lb-tabs').replaceChildren(...MODES.map((m) => el('button', { type: 'button', className: 'chip', disabled: !lists.get(m.key)!.length, 'aria-pressed': String(m.key === mode), onclick: () => { mode = m.key; show(it); } }, m.label, el('small', { textContent: String(lists.get(m.key)!.length) }))));
   if (inModes) $('lb-tabs').querySelector<HTMLElement>('[aria-pressed=true]')?.focus();
   $('lb-sim').replaceChildren(...currentList.map((r, i) => {
-    const b = el('button', { type: 'button', title: r.caption, 'aria-label': `聯想到：${r.caption}`, onclick: () => go(r, 'assoc') }, el('img', { alt: '', src: `/thumbs/${r.id}.avif` }));
+    const b = el('button', { type: 'button', title: r.caption, 'aria-label': `聯想到：${r.caption}`, onclick: () => leaveNewWork() && go(r, 'assoc') }, el('img', { alt: '', src: `/thumbs/${r.id}.avif` }));
     if (i < 8 && !reviewOn) b.append(el('kbd', { textContent: String(i + 1) }));
     return b;
   }));
 
   $('lb-trail-wrap').hidden = !trail.length;
-  $('lb-trail').replaceChildren(...trail.map((r, i) => el('button', { type: 'button', title: r.caption, 'aria-label': `回到：${r.caption}`, onclick: () => { trail = trail.slice(0, i); resetNewWork(); show(r); } }, el('img', { alt: '', src: `/thumbs/${r.id}.avif` }))));
+  $('lb-trail').replaceChildren(...trail.map((r, i) => el('button', { type: 'button', title: r.caption, 'aria-label': `回到：${r.caption}`, onclick: () => { if (!leaveNewWork()) return; trail = trail.slice(0, i); wandering = i > 0; show(r); } }, el('img', { alt: '', src: `/thumbs/${r.id}.avif` }))));
 
   renderReview(it);
   renderOutbound(it);
@@ -349,6 +355,16 @@ function renderOutbound(it: Item) {
 const rvInput = $<HTMLInputElement>('rv-input');
 let pendingTitle = '';
 function resetNewWork() { pendingTitle = ''; rvInput.value = ''; $('rv-new').hidden = true; }
+/** A work that was typed but not added yet keeps the owner here until it is added or dropped: it used to vanish without a word. */
+function leaveNewWork(): boolean {
+  const left = pendingTitle || rvInput.value.trim();
+  if (!reviewOn || !left) return true;
+  if (!pendingTitle) { addWorkFromInput(); if (!pendingTitle) return true; }
+  $('rv-new').scrollIntoView({ block: 'nearest' });
+  $('rv-new-ok').focus();
+  toast(`「${left}」還沒加入這張圖`, { action: { label: '不加了', run: resetNewWork } });
+  return false;
+}
 
 // The last state the server confirmed for each image, so a failed save can be undone on screen.
 type Snap = { works: string[]; emotion: string; personal: boolean; reviewed: boolean };
@@ -363,25 +379,34 @@ function refresh(it: Item) {
   apply();
   if (current === it && box.open) show(it);
 }
-function drawSaving(text = unsaved ? '儲存中…' : '已儲存') { $('rv-save').textContent = text; }
+let failed: { it: Item; want: Snap } | null = null;
+function drawSaving(about: Item, done = false) {
+  const line = $('rv-save'), here = about === current;
+  line.className = failed ? 'bad' : '';
+  line.replaceChildren(failed ? '沒有存成 ' : `${here ? '' : '上一張'}${done ? '已儲存' : '儲存中…'} `);
+  if (failed) line.append(el('button', { type: 'button', textContent: '再試一次', onclick: retrySave }));
+  else if (!here && done) line.append(el('button', { type: 'button', textContent: '回上一張', onclick: () => leaveNewWork() && go(about, 'step') }));
+}
+function retrySave() { if (!failed) return; const { it, want } = failed; Object.assign(it, want); touch(it, want.reviewed); if (current !== it) go(it, 'step'); }
 
 // Any edit counts as a review. The screen updates at once; the save follows.
 function touch(it: Item, reviewed = true) {
   it.reviewed = reviewed;
-  unsaved++;
+  unsaved++; failed = null;
   refresh(it);
-  drawSaving();
+  drawSaving(it);
   const want = snap(it);
   saving = saving
     .then(() => api(`/api/images/${it.id}`, 'PATCH', want))
-    .then(() => { saved.set(it.id, want); unsaved--; drawSaving(); })
+    .then(() => { saved.set(it.id, want); unsaved--; if (!failed) drawSaving(it, !unsaved); })
     .catch((e) => {
       unsaved--;
       if (expired(e)) return;
       Object.assign(it, snap({ ...it, ...saved.get(it.id)! }));
+      failed = { it, want };
       refresh(it);
-      drawSaving('沒有存成');
-      toast(`「${it.caption}」沒有存成，已還原。${explain(e)}`, { tone: 'bad', ms: 8000, action: current === it ? undefined : { label: '回到那張', run: () => go(it, 'fresh') } });
+      drawSaving(it);
+      toast(`「${it.caption}」沒有存成，已還原。${explain(e)}`, { tone: 'bad', ms: 12000, action: { label: '再試一次', run: retrySave } });
     });
 }
 /** For edits that throw something away: do it, and offer to take it back. */
@@ -404,6 +429,7 @@ function addWorkFromInput() {
   $('rv-new-title').textContent = v;
   $('rv-new').hidden = false;
   $('rv-new').scrollIntoView({ block: 'nearest' });
+  $('rv-kind').focus();
 }
 async function createWork() {
   if (!current || !pendingTitle) return;
@@ -423,6 +449,7 @@ async function createWork() {
 const drawWorkList = () => $('rv-list').replaceChildren(...works.map((w) => el('option', { value: w.title, label: w.kind })));
 
 function nextUnreviewed() {
+  if (!leaveNewWork()) return;
   for (let k = 1; k <= queue.length; k++) {
     const c = queue[(pos + k) % queue.length];
     if (!c.reviewed) { go(c, 'fresh'); return; }
@@ -430,7 +457,7 @@ function nextUnreviewed() {
   box.close();
   toast(items.every((i) => i.reviewed) ? '全部審核完了' : '這個範圍都審核完了', { tone: 'ok' });
 }
-function confirmAndNext(it: Item) { touch(it); nextUnreviewed(); }
+function confirmAndNext(it: Item) { if (leaveNewWork()) { touch(it); nextUnreviewed(); } }
 
 function reviewKey(ev: KeyboardEvent): boolean {
   if (!current) return false;
@@ -467,6 +494,7 @@ function renderReview(it: Item) {
 // ================= start =================
 async function load() {
   notice.replaceChildren();
+  const slow = setTimeout(() => { $('loading').classList.remove('sr'); }, 700);
   grid.setAttribute('aria-busy', 'true');
   try {
     const [admin, data] = await Promise.all([isOwner(), api<{ items: Item[]; works: Work[] }>('/api/catalog')]);
@@ -475,9 +503,9 @@ async function load() {
     items = data.items; works = data.works;
   } catch (e) {
     grid.replaceChildren();
-    notice.replaceChildren(stateBlock({ tone: 'bad', title: '收藏暫時讀不到', text: `${explain(e)}。你的收藏沒有受影響。`, actions: [{ label: '再試一次', run: load, primary: true }] }));
+    notice.replaceChildren(stateBlock({ tone: 'bad', title: '收藏暫時讀不到', text: `${explain(e)}${await isOwner() ? '。你的收藏沒有受影響。' : '，等一下再試。'}`, actions: [{ label: '再試一次', run: load, primary: true }] }));
     return;
-  } finally { grid.removeAttribute('aria-busy'); $('loading').textContent = ''; }
+  } finally { clearTimeout(slow); grid.removeAttribute('aria-busy'); $('loading').textContent = ''; }
 
   byId = new Map(items.map((i) => [i.id, i]));
   workTitle = new Map(works.map((w) => [w.id, w.title]));
@@ -516,6 +544,7 @@ $('rv-start').addEventListener('click', () => { const first = visible().find((i)
 $('close').addEventListener('click', () => box.close());
 $('prev').addEventListener('click', () => step(-1));
 $('next').addEventListener('click', () => step(1));
+pictureMode(box);
 $('lb-retry').addEventListener('click', () => current && loadPicture(current));
 onSwipe($('lb-stage'), step);
 $('rv-confirm').addEventListener('click', () => { if (current) { if (current.reviewed) nextUnreviewed(); else confirmAndNext(current); } });

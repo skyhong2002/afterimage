@@ -41,7 +41,7 @@ const REASONS: [RegExp, string][] = [
   [/HTTP 404/, '來源的原圖已經不在了'],
   [/rate limited|HTTP 429/, '來源要求放慢速度，過幾分鐘再試'],
   [/timed out|Timeout/i, '來源太久沒有回應'],
-  [/ConnectError|infovore unavailable/, '連不上 Infovore'],
+  [/ConnectError|infovore unavailable/, 'Infovore 暫時連不上'],
   [/TMDB_TOKEN/, '還沒設定 TMDB 金鑰'],
   [/too large|larger than|exceeds/i, '檔案太大'],
   [/not a usable image|unsupported format|did not return an image/i, '來源給的不是圖片'],
@@ -102,6 +102,34 @@ export function onSwipe(target: HTMLElement, move: (d: 1 | -1) => void) {
     on = false;
   }, { passive: true });
 }
+
+/** Picture-only mode for a viewer: a button (.v-full), F, or a click on the picture hides everything else. Esc leaves it first. */
+export function pictureMode(viewer: HTMLDialogElement) {
+  const button = viewer.querySelector<HTMLButtonElement>('.v-full')!;
+  const set = (on: boolean) => {
+    viewer.classList.toggle('bare', on);
+    button.setAttribute('aria-pressed', String(on));
+    button.setAttribute('aria-label', on ? '離開純看圖' : '只看圖片');
+    button.title = on ? '離開純看圖（F）' : '只看圖片（F）';
+  };
+  const toggle = () => set(!viewer.classList.contains('bare'));
+  set(false);
+  button.addEventListener('click', toggle);
+  viewer.querySelector('.v-stage')!.addEventListener('click', (ev) => { if ((ev.target as HTMLElement).tagName === 'IMG') toggle(); });
+  viewer.addEventListener('cancel', (ev) => { if (viewer.classList.contains('bare')) { ev.preventDefault(); ev.stopImmediatePropagation(); set(false); } });
+  viewer.addEventListener('close', () => set(false));
+  document.addEventListener('keydown', (ev) => {
+    if (!viewer.open || ev.key.toLowerCase() !== 'f' || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes((ev.target as HTMLElement).tagName)) return;
+    ev.preventDefault(); toggle();
+  });
+}
+
+/** Small per-viewer preferences. Storage can be blocked, and nothing may depend on it. */
+export const remember = {
+  get(key: string): string | null { try { return localStorage.getItem('afterimage.' + key); } catch { return null; } },
+  set(key: string, value: string) { try { localStorage.setItem('afterimage.' + key, value); } catch { /* not remembered */ } },
+};
 
 export const SOURCE_NAME: Record<string, string> = { steam: 'Steam', wallhaven: 'Wallhaven', danbooru: 'Danbooru', anilist: 'AniList', tmdb: 'TMDB' };
 export const KIND_NAME: Record<string, string> = { game: '遊戲', anime: '動畫', movie: '電影', show: '影集', book: '書/漫畫', music: '音樂' };

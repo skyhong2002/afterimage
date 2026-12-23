@@ -5,25 +5,34 @@ import Shell from '../layouts/Shell.astro';
 <Shell title="發掘 · afterimage" page="discover" tmdb>
   <main id="content">
     <div class="discover-head row">
-      <h1>發掘 <small class="dim">夢境製作所</small></h1>
+      <h1>發掘 <small id="subtitle" class="dim">夢境製作所</small></h1>
       <div class="segment" role="group" aria-label="發掘方式">
         <button id="tab-feed" type="button" aria-controls="view-feed" aria-pressed="true">推薦</button>
         <button id="tab-search" type="button" aria-controls="view-search" aria-pressed="false">搜尋</button>
+        <button id="tab-rejected" type="button" aria-controls="view-rejected" aria-pressed="false">不要的</button>
       </div>
       <p id="visit" class="dim" hidden></p>
       <div id="progress" class="row">
         <p id="progress-text" class="dim">讀取掃描進度中…</p>
         <button id="rescan" class="btn quiet">重新掃描</button>
-        <div id="filter-summary" class="row">
-          <button id="toggle-filters" class="btn" aria-expanded="false" aria-controls="filters">篩選</button>
-          <button id="f-work" type="button" class="chip" hidden></button>
-          <button id="clear-filters" class="btn quiet" hidden>清除篩選</button>
-        </div>
       </div>
     </div>
 
     <section id="view-feed" aria-labelledby="tab-feed">
       <div id="feed-tools">
+        <div class="auto row">
+          <label class="check"><input id="f-autoskip" type="checkbox" role="switch" aria-describedby="skip-hint" checked />自動略過</label>
+          <button id="show-hint" type="button" class="btn quiet" aria-controls="skip-help" hidden>說明</button>
+          <div id="skip-help" class="row">
+            <p id="skip-hint" class="dim">看過再往下滑走的圖會標成「不要」。快速滑過不算，隨時能救回來。</p>
+            <button id="hide-hint" type="button" class="btn quiet">知道了</button>
+          </div>
+          <div id="filter-summary" class="row">
+            <button id="toggle-filters" class="btn" aria-expanded="false" aria-controls="filters">篩選</button>
+            <button id="f-work" type="button" class="chip" hidden></button>
+            <button id="clear-filters" class="btn quiet" hidden>清除條件</button>
+          </div>
+        </div>
         <div id="filters" class="row">
           <div id="kinds" class="row" role="group" aria-label="作品類型"></div>
           <select id="f-source" class="field" aria-label="來源">
@@ -39,16 +48,13 @@ import Shell from '../layouts/Shell.astro';
           </select>
           <label class="check"><input id="f-uncovered" type="checkbox" />只看還沒有桌布的作品</label>
         </div>
-        <div class="auto row">
-          <label class="check"><input id="f-autoskip" type="checkbox" role="switch" aria-describedby="skip-hint" checked />自動略過</label>
-          <p id="skip-hint" class="dim">看過再往下滑走的圖會標成「不要」。快速滑過不算，也可以救回。</p>
-        </div>
       </div>
       <div id="grid" class="pictures"></div>
       <div id="feed-status"></div>
       <div id="sentinel"></div>
-      <div id="sweep-bar" hidden>
-        <button id="sweep" type="button" class="btn"></button>
+      <div id="sweep-bar" class="row" hidden>
+        <span id="sweep-count" class="dim"></span>
+        <button id="sweep" type="button" class="btn" aria-describedby="sweep-count">全部不要</button>
       </div>
     </section>
 
@@ -86,11 +92,16 @@ import Shell from '../layouts/Shell.astro';
         </div>
       </div>
     </section>
+    <section id="view-rejected" aria-labelledby="tab-rejected" hidden>
+      <div id="rejected-grid" class="pictures"></div>
+      <div id="rejected-status"></div>
+      <div id="rejected-sentinel"></div>
+    </section>
     <p class="sr" id="feed-notice" role="status"></p>
 
     <dialog id="viewer" class="viewer" aria-labelledby="v-work">
       <div class="v-bar">
-        <span id="v-position" aria-live="polite"></span>
+        <span id="v-position" role="status"></span>
         <button id="v-close" class="v-round v-close" type="button" aria-label="關閉" autofocus>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6" /></svg>
         </button>
@@ -98,6 +109,9 @@ import Shell from '../layouts/Shell.astro';
       <div class="v-stage" id="v-stage">
         <img id="v-img" alt="" referrerpolicy="no-referrer" />
         <p id="v-load" role="status" hidden></p>
+        <button type="button" class="v-round v-full" aria-label="只看圖片">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="in" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /><path class="out" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg>
+        </button>
         <button id="v-prev" class="v-round v-prev" type="button" aria-label="上一張">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
@@ -109,11 +123,12 @@ import Shell from '../layouts/Shell.astro';
         <h2 id="v-work"></h2>
         <div id="v-note" role="status"></div>
         <div id="v-meta"></div>
-        <p class="keys"><kbd>←</kbd> <kbd>→</kbd> 切換　<kbd>A</kbd> 加入　<kbd>R</kbd> 不要　<kbd>Esc</kbd> 關閉</p>
+        <p class="keys"><kbd>←</kbd> <kbd>→</kbd> 切換　<span id="v-key-a"><kbd>A</kbd> <span id="v-key-action"></span>　</span><span id="v-key-r"><kbd>R</kbd> 不要　</span><kbd>F</kbd> 只看圖片　<kbd>Esc</kbd> 關閉</p>
       </div>
       <div class="v-actions decisions">
-        <button id="v-accept" class="btn primary" type="button">加入收藏</button>
+        <button id="v-accept" class="btn primary" type="button">加入</button>
         <button id="v-reject" class="btn reject" type="button">不要</button>
+        <a id="v-external" class="btn" target="_blank" rel="noopener noreferrer" hidden>在 TMDB 開啟 ↗</a>
       </div>
     </dialog>
   </main>
@@ -134,13 +149,16 @@ import Shell from '../layouts/Shell.astro';
   #visit, #progress, .auto, .details, .note, #v-note { font-size: 14px; }
   #visit, #progress { font-variant-numeric: tabular-nums; }
   #progress { margin-left: auto; }
-  #rescan { padding-inline: 6px; }
-  #toggle-filters, #content:has(#feed-tools[hidden]) #filter-summary { display: none; }
+  #rescan, .auto .quiet { padding-inline: 8px; }
+  #toggle-filters { display: none; }
   #content #f-work { max-width: min(15em, 50vw); }
   #f-work span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .check { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
   .check input { flex: none; width: 18px; height: 18px; accent-color: var(--fg); margin: 0; }
-  .auto { margin: 2px 0 8px; gap: 0 10px; }
+  #feed-tools { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+  .auto { gap: 2px 10px; }
+  #skip-hint { flex: 1; }
+  @media (min-width: 1121px) { #filters { order: -1; } }
   #f-autoskip { appearance: none; width: 36px; height: 22px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--surface-2); cursor: pointer; }
   #f-autoskip::before { content: ''; display: block; width: 14px; height: 14px; margin: 3px; border-radius: 50%; background: var(--dim); }
   #f-autoskip:checked { background: var(--fg); }
@@ -148,7 +166,7 @@ import Shell from '../layouts/Shell.astro';
 
   /* Each grid item keeps its intrinsic height. The observer reserves space below it. */
   .pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); column-gap: 16px; grid-auto-rows: 4px; align-items: start; }
-  .card, .scard { grid-row-end: span 82; position: relative; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .card { grid-row-end: span 82; position: relative; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
   .picture { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); position: relative; width: 100%; aspect-ratio: 16/9; padding: 0; background: var(--bg); border: 0; border-radius: var(--radius) var(--radius) 0 0; overflow: hidden; }
   button.picture { cursor: zoom-in; }
   .picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -158,31 +176,33 @@ import Shell from '../layouts/Shell.astro';
   .caption { padding: 2px 10px 5px; }
   .work, .details a, #v-info a, .out a, .note a, #toast a { display: inline-flex; align-items: center; min-height: 36px; max-width: 100%; }
   .work { display: block; min-height: 30px; padding: 0; background: none; border: none; text-align: left; font-weight: 600; }
-  @media (hover: hover) { .work:hover { text-decoration: underline; } }
+  @media (hover: hover) { button.work:hover { text-decoration: underline; } }
   .coverage { margin-left: auto; font-size: 13px; color: var(--dim); }
   .details { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; color: var(--dim); }
   .details a { margin-left: auto; }
+  .add-failed .details a, .add-failed #v-meta > a { display: none; }
   .decisions { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 8px; }
+  .decisions.single { grid-template-columns: minmax(0, 1fr); }
+  .decisions.prefer-no { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .prefer-no .reject { font-weight: 600; border-color: var(--bad); }
   .card .decisions { padding: 0 10px 8px; }
   .card.skipped > :not(.rescue) { opacity: .32; }
   .rescue { position: absolute; top: 45%; left: 50%; translate: -50% -50%; }
   .note:not(:empty), #v-note:not(:empty) { margin-top: 8px; }
   .match { display: flex; align-items: center; gap: 12px; padding-block: 6px; }
   .match img { width: 42%; height: 88px; object-fit: contain; background: var(--bg); border-radius: 4px; }
-  .match small { display: block; color: var(--dim); font-size: 12px; }
   .error { color: var(--bad); }
   .placeholders { grid-auto-rows: auto; row-gap: 12px; }
   .placeholders figure { grid-row-end: auto; padding-bottom: 100px; }
   .picture.skeleton { background: var(--surface-2); }
-  #feed-status { text-align: center; color: var(--dim); }
-  #feed-status .state { color: var(--fg); padding-block: 8vh; }
+  #feed-status, #rejected-status { text-align: center; color: var(--dim); }
+  :is(#feed-status, #rejected-status) .state { color: var(--fg); padding-block: 8vh; }
   #grid:not(:empty) + #feed-status .state { padding-block: 24px; }
   #grid:not(:empty) + #feed-status .state-orb { display: none; }
-  #sentinel { height: 1px; }
-  /* A strip of its own along the bottom edge: floating, it covered the buttons of whatever card was under it. */
-  #sweep-bar { position: fixed; z-index: 5; inset: auto 0 var(--tabs); }
-  #view-feed > #sweep-bar #sweep { width: 100%; min-height: 44px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: #111116; }
-  .state #sweep-bar { position: static; }
+  #sentinel, #rejected-sentinel { height: 1px; }
+  #sweep-bar { font-size: 14px; gap: 16px; }
+  /* a strip of its own along the bottom edge: floating, it covered the buttons of the card under it */
+  #view-feed > #sweep-bar { position: fixed; z-index: 5; inset: auto 0 var(--tabs); padding: 3px var(--gutter); justify-content: flex-end; border-top: 1px solid var(--line); background: #111116; }
   body:has(#toast:not([hidden])) #sweep-bar { display: none; }
   #toast { flex-wrap: wrap; overflow-wrap: anywhere; }
   #toast a { text-underline-offset: 3px; }
@@ -209,8 +229,7 @@ import Shell from '../layouts/Shell.astro';
   #status:not(:empty), #results section { margin-top: 20px; }
   #results section h2 { margin-bottom: 12px; }
   #results h2 small { font-weight: 400; margin-left: 12px; }
-  .scard { display: flex; flex-direction: column; }
-  .take { margin: 0 10px 10px; }
+  #results .rule { margin: -6px 0 12px; font-size: 14px; }
   .out { margin-top: 16px; gap: 4px 18px; }
   #results .state { max-width: 640px; padding-block: 8vh; }
   .state .out { justify-content: center; }
@@ -218,28 +237,35 @@ import Shell from '../layouts/Shell.astro';
   @media (pointer: coarse) {
     .check, .work, .details a, #v-info a, .out a, .note a, #toast :is(a, button) { min-height: 44px; }
   }
-  @media (max-width: 760px) {
-    html { scroll-padding-bottom: calc(106px + env(safe-area-inset-bottom)); }
-    .discover-head { justify-content: space-between; margin-bottom: 4px; }
-    #progress, #visit { width: 100%; }
-    .discover-head { row-gap: 8px; }
-    #progress { row-gap: 8px; }
+  @media (max-width: 1120px) {
+    #progress { width: 100%; }
     #progress-text { flex: 1; } .scan-detail { display: none; }
     #toggle-filters { display: inline-flex; }
+    #filter-summary { margin-left: auto; }
     #content:has(#toggle-filters[aria-expanded=false]) #filters { display: none; }
-    #filter-summary:has(.chip:not([hidden]), #clear-filters:not([hidden])) { flex-basis: 100%; }
     #filters { padding-block: 6px; }
     #filters select { flex: 1 1 8em; }
-    #skip-hint { flex: 1 1 10em; }
+    #skip-help { flex: 1 1 22em; }
+  }
+  @media (max-width: 760px) {
+    html { scroll-padding-bottom: calc(114px + env(safe-area-inset-bottom)); }
+    .discover-head { justify-content: space-between; column-gap: 8px; }
+    .discover-head .segment button { padding-inline: 9px; }
+    #visit { width: 100%; }
+    #skip-help { order: 1; flex-basis: 100%; }
+    #filter-summary:has(.chip:not([hidden]), #clear-filters:not([hidden])) { flex-basis: 100%; }
+    #view-feed > #sweep-bar { justify-content: space-between; }
     .portrait img { width: min(100%, 42dvh); }
+    .query { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+    #title { grid-column: 1/-1; }
+    #search-options summary { display: list-item; cursor: pointer; padding: 10px 0; min-height: 44px; color: var(--dim); }
+  }
+  @media (max-width: 760px), (max-width: 1000px) and (orientation: portrait) {
     #v-stage { flex: 1 0 220px; grid-template-rows: minmax(0, 1fr); }
     #v-img { height: 100%; max-height: none; }
     #v-info { flex: none; padding-bottom: 8px; }
     #v-meta { margin-bottom: 0; }
     #v-note .match { display: flex; }
     #v-note .match img { width: 42%; height: 88px; }
-    .query { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
-    #title { grid-column: 1/-1; }
-    #search-options summary { display: list-item; cursor: pointer; padding: 10px 0; min-height: 44px; color: var(--dim); }
   }
 </style>

@@ -258,6 +258,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Pictures from every work in the owner's history, best first, never one work in a row."""
         return feed.feed(db_of(request), limit=limit, offset=offset, kind=kind, source=source, device=device, work=work, uncovered=uncovered)
 
+    @app.get("/api/discover/rejected", dependencies=owner)
+    def discover_rejected(request: Request, limit: int = Query(36, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return feed.rejected(db_of(request), limit=limit, offset=offset)
+
     SNIFF = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"RIFF", "image/webp"))
 
     @app.get("/api/discover/img", dependencies=owner)

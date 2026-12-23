@@ -422,6 +422,7 @@ def feed(db: Database, *, limit: int = 36, offset: int = 0, kind: str | None = N
 
     cover_of = {q: sum(n for title, n in owned if phrase_match(title, q)) for q in {r["work_query"] for r in rows}}
     scored = []
+    by_kind: dict[str, int] = {}     # under every filter except the kind itself, so the kind buttons say what they would show
     for r in rows:
         if dup(r["dhash"]):
             continue
@@ -429,8 +430,10 @@ def feed(db: Database, *, limit: int = 36, offset: int = 0, kind: str | None = N
         cover = cover_of[r["work_query"]]
         w = (t["priority"] if t else 0.3) / (1 + 0.25 * cover)
         dev = "desktop" if (r["width"] or 1) >= (r["height"] or 0) else "phone"
-        if (kind and r["work_kind"] != kind) or (source and r["source"] != source) or (device and dev != device) \
-                or (work and r["work_query"] != work) or (uncovered and cover):
+        if (source and r["source"] != source) or (device and dev != device) or (work and r["work_query"] != work) or (uncovered and cover):
+            continue
+        by_kind[r["work_kind"]] = by_kind.get(r["work_kind"], 0) + 1
+        if kind and r["work_kind"] != kind:
             continue
         q = popularity(r) + (0.1 if (r["width"] or 0) >= 3840 else 0)
         scored.append({**r, "cover": cover, "device": dev, "_w": w, "_q": q})
@@ -445,11 +448,27 @@ def feed(db: Database, *, limit: int = 36, offset: int = 0, kind: str | None = N
     ordered = sorted(scored, key=lambda r: (-r["score"], r["id"]))
     page = ordered[offset: offset + limit]
     return {
-        "total": len(ordered), "offset": offset,
-        "items": [{
-            "id": r["id"], "source": r["source"], "source_url": r["source_url"], "thumb_url": r["thumb_url"],
-            "preview_url": r["preview_url"] or r["thumb_url"], "full_url": r["full_url"], "width": r["width"], "height": r["height"],
-            "favorites": r["favorites"], "artist": r["artist"], "label": r["reason"], "device": r["device"],
-            "work": r["work_query"], "kind": r["work_kind"], "have_wallpapers": r["cover"], "score": r["score"],
-        } for r in page],
+        "total": len(ordered), "offset": offset, "by_kind": by_kind,
+        "items": [{**_card(r, r["device"], r["cover"]), "score": r["score"]} for r in page],
+    }
+
+
+def _card(r: dict, device: str, cover: int) -> dict[str, Any]:
+    return {
+        "id": r["id"], "source": r["source"], "source_url": r["source_url"], "thumb_url": r["thumb_url"],
+        "preview_url": r["preview_url"] or r["thumb_url"], "full_url": r["full_url"], "width": r["width"], "height": r["height"],
+        "favorites": r["favorites"], "artist": r["artist"], "label": r["reason"], "device": device,
+        "work": r["work_query"], "kind": r["work_kind"], "have_wallpapers": cover,
+    }
+
+
+def rejected(db: Database, *, limit: int = 36, offset: int = 0) -> dict[str, Any]:
+    """What the owner (or auto-skip) turned down, latest first, so a mistake can be found again after the page was closed."""
+    owned = coverage(db)
+    rows = [dict(r) for r in db.all(
+        "SELECT * FROM candidates WHERE status='rejected' ORDER BY decided_at DESC, id LIMIT ? OFFSET ?", (limit, offset))]
+    return {
+        "total": db.one("SELECT COUNT(*) n FROM candidates WHERE status='rejected'")["n"], "offset": offset,
+        "items": [_card(r, "desktop" if (r["width"] or 1) >= (r["height"] or 0) else "phone",
+                        sum(n for title, n in owned if phrase_match(title, r["work_query"]))) for r in rows],
     }

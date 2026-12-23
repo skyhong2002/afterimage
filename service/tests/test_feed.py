@@ -474,6 +474,32 @@ def test_a_rejection_can_be_undone_but_an_accepted_picture_cannot_be_unmade(owne
     assert owner.post("/api/discover/restore", json={"ids": []}).status_code == 422
 
 
+def test_rejected_pictures_can_be_listed_again_latest_first(owner, db):
+    a, b, kept = cand(db, "Alpha", 5), cand(db, "Beta", 5, w=900, h=1800), cand(db, "Gamma", 5)
+    for cid, at in ((a, "2026-01-01 10:00:00"), (b, "2026-01-02 10:00:00")):
+        owner.post("/api/discover/reject", json={"ids": [cid]})
+        with db.tx() as c:
+            c.execute("UPDATE candidates SET decided_at=? WHERE id=?", (at, cid))
+    r = owner.get("/api/discover/rejected?limit=1").json()
+    assert (r["total"], [i["id"] for i in r["items"]]) == (2, [b])
+    assert r["items"][0]["device"] == "phone"
+    assert [i["id"] for i in owner.get("/api/discover/rejected?limit=1&offset=1").json()["items"]] == [a]
+    owner.post("/api/discover/restore", json={"ids": [a, b]})
+    assert owner.get("/api/discover/rejected").json()["total"] == 0
+    assert kept in {i["id"] for i in owner.get("/api/discover/feed").json()["items"]}
+
+
+def test_the_rejected_list_needs_a_login(client):
+    assert client.get("/api/discover/rejected").status_code == 401
+
+
+def test_kind_counts_follow_the_other_filters_but_not_the_kind(db):
+    cand(db, "Alpha", 5), cand(db, "Alpha", 6), cand(db, "Film", 5, kind="movie")
+    assert feed.feed(db)["by_kind"] == {"game": 2, "movie": 1}
+    assert feed.feed(db, kind="movie")["by_kind"] == {"game": 2, "movie": 1}
+    assert feed.feed(db, work="Alpha")["by_kind"] == {"game": 2}
+
+
 def test_restoring_needs_a_login(client, db):
     target(db, "Celeste")
     cid = cand(db, "Celeste", 10, status="rejected")
