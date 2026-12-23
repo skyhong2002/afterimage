@@ -26,7 +26,10 @@ function picture(p: Picture, title: string, open?: () => void) {
     ? el('button', { type: 'button', onclick: open, 'aria-label': `放大查看「${title}」`, 'aria-haspopup': 'dialog' })
     : outside(p.source_url, '');
   frame.className = 'picture';
-  frame.classList.toggle('portrait', (p.height ?? 0) > (p.width ?? 0) || ('device' in p && p.device === 'phone'));
+  if (p.width && p.height) {
+    if (p.height > p.width) frame.classList.add('portrait');
+    else frame.style.aspectRatio = String(Math.max(4 / 3, Math.min(2.4, p.width / p.height)));
+  }
   const img = el('img', { referrerPolicy: 'no-referrer', loading: 'lazy', alt: title });
   let fallback = p.thumb_url && p.thumb_url !== p.preview_url;
   img.onerror = () => {
@@ -42,26 +45,41 @@ function picture(p: Picture, title: string, open?: () => void) {
 }
 
 function details(p: Picture) {
-  const size = p.width && p.height ? `${p.width} × ${p.height}` : '尺寸未知';
+  const size = p.width && p.height ? `${p.width} × ${p.height}` : p.source === 'steam' ? '官方原圖' : '尺寸未知';
   const line = el('div', { className: 'details' }, el('span', {}, source(p)), el('span', {}, size));
   if (p.favorites != null) line.append(el('span', {}, `人氣 ${p.favorites.toLocaleString()}`));
   return line;
 }
 
-function match(near: Near, text = '和收藏裡這張很像') {
+function match(near: Near, text = '和收藏裡這張') {
+  const similarity = near.distance <= 3 ? '幾乎一樣' : '很像';
   return el('div', { className: 'match' },
     el('img', { src: `/thumbs/${encodeURIComponent(near.id)}.avif`, alt: '收藏中最相似的圖片' }),
-    el('a', { href: collection(near.id) }, `${text}（距離 ${near.distance}）`));
+    el('div', {}, el('a', { href: collection(near.id) }, text + similarity),
+      el('small', {}, `差異 ${near.distance}/64`)));
 }
 
-function skeletons(n: number) {
-  return el('div', { className: 'pictures', 'aria-hidden': 'true' },
-    ...Array.from({ length: n }, () => el('div', { className: 'skeleton' })));
+function skeletons(n = 12) {
+  return el('div', { className: 'pictures placeholders', 'aria-hidden': 'true' },
+    ...Array.from({ length: n }, () => el('figure', { className: 'card' }, el('div', { className: 'picture skeleton' }))));
 }
+
+// Reserve 4px rows for the whole card, including any late duplicate or error note.
+// The card itself never stretches to the span, so updating it can't resize the card.
+const masonry = new ResizeObserver(entries => {
+  for (const { target, borderBoxSize } of entries) {
+    const height = borderBoxSize[0]?.blockSize;
+    if (height) (target as HTMLElement).style.gridRowEnd = `span ${Math.ceil((height + 12) / 4)}`;
+  }
+  queueSweep();
+});
 
 const visit = { added: 0, rejected: 0, skipped: 0 };
 function count() {
-  $('visit').textContent = `這次加入 ${visit.added} 張 · 不要 ${visit.rejected} 張 · 略過 ${visit.skipped} 張`;
+  const parts = [visit.added && `加入 ${visit.added} 張`, visit.rejected && `不要 ${visit.rejected} 張`,
+    visit.skipped && `略過 ${visit.skipped} 張`].filter(Boolean);
+  $('visit').hidden = !parts.length;
+  $('visit').textContent = parts.length ? '這次' + parts.join(' · ') : '';
 }
 function confirmImport(result: Exclude<ImportResult, { status: 'duplicate' }>) {
   if (result.status === 'imported') visit.added++;
@@ -103,11 +121,11 @@ function makeCard(c: Candidate) {
   const name = el('button', { type: 'button', className: 'work', 'aria-label': `只看「${c.work}」`, onclick: () => {
     work = c.work; reload(); $('f-work').focus();
   } }, c.work);
+  const heading = el('div', { className: 'row' }, name);
+  if (c.have_wallpapers) heading.append(el('span', { className: 'coverage' }, `收藏裡有 ${c.have_wallpapers} 張`));
   const node = el('figure', { className: 'card', 'data-id': c.id },
     picture(c, c.work, () => openViewer(card)),
-    el('figcaption', { className: 'caption' },
-      el('div', { className: 'row' }, name, el('span', { className: 'coverage' }, `已有 ${c.have_wallpapers} 張`)),
-      details(c), note),
+    el('figcaption', { className: 'caption' }, heading, details(c), note),
     el('div', { className: 'decisions' }, yes, no));
   const card: Card = { c, node, note, yes, no, skipped: false };
   renderDecision(card);
@@ -124,7 +142,10 @@ function renderDecision(card: Card) {
     no.textContent = '不要';
     for (const b of [yes, no]) b.setAttribute('aria-label', `${b.textContent}「${c.work}」`);
     note.replaceChildren();
-    if (near) note.append(match(near));
+    if (near) {
+      if (note === card.note) note.append(match(near));
+      else note.append(el('h3', {}, '收藏裡已經有這張'), match(near, '和目前這張'));
+    }
     if (pending) note.append('處理中…');
     else if (failure) note.append(el('div', { className: 'row error' }, failure.message,
       el('button', { className: 'btn', type: 'button', 'aria-label': `重試「${c.work}」`, onclick: () => decide(card, failure.action) }, '重試')));
@@ -141,8 +162,12 @@ async function more(): Promise<void> {
   params.set('offset', String(offset));
   params.set('limit', '36');
   loading = true;
-  $('feed-status').replaceChildren(grid.childElementCount ? '載入更多圖片…' : '正在載入推薦…');
-  if (!grid.childElementCount) $('feed-status').append(skeletons(6));
+  $('feed-status').replaceChildren();
+  if (grid.childElementCount) $('feed-status').append('載入更多圖片…');
+  else {
+    $('feed-notice').textContent = '正在載入推薦';
+    $('feed-status').append(skeletons());
+  }
   try {
     const getPage = () => api<{ items: Candidate[] }>(`/api/discover/feed?${params}`);
     const page = await getPage();
@@ -162,6 +187,7 @@ async function more(): Promise<void> {
       const card = makeCard(c);
       cards.set(c.id, card);
       grid.append(card.node);
+      masonry.observe(card.node);
       if (active()) watcher.observe(card.node);
       added++;
     }
@@ -182,7 +208,11 @@ function feedState() {
   const clear = { label: '清除篩選', run: clearFilters, primary: true };
   if (feedError) return stateBlock({ title: '無法載入推薦', text: feedError, tone: 'bad',
     actions: [{ label: '重試', primary: true, run: () => { feedError = ''; more(); } }, search] });
-  if (cards.size) return stateBlock({ title: live().length ? '已經到底了' : '這批都看完了', actions: [filters().size ? clear : scan, search] });
+  if (cards.size) {
+    const end = stateBlock({ title: live().length ? '已經到底了' : '這批都看完了', actions: [filters().size ? clear : scan, search] });
+    end.querySelector('h2')!.after(el('p', { id: 'seen', hidden: true }));
+    return end;
+  }
   if (filters().size) return stateBlock({ title: '沒有符合條件的圖片', actions: [clear, search] });
   if (progress && !progress.works_total && (progress.last_refresh || !progress.running || progress.error)) {
     return stateBlock({ title: progress.error ? '讀不到觀看紀錄' : '還沒有看過的作品',
@@ -195,6 +225,7 @@ function feedState() {
 function updateFeed() {
   queueSweep();
   updatePosition();
+  $('feed-tools').hidden = exhausted && !live().length && !filters().size;
   if (loading) return;
   const status = $('feed-status');
   if (feedError || exhausted) {
@@ -216,14 +247,15 @@ function reload() {
   looked.clear();
   generation++;
   cards.clear();
+  for (const node of grid.children) masonry.unobserve(node);
   grid.replaceChildren();
   feedError = '';
   loading = exhausted = false;
   const n = filters().size;
   $('toggle-filters').textContent = n ? `篩選（${n}）` : '篩選';
-  $('clear-filters').hidden = !n;
+  $('clear-filters').hidden = !n || (n === 1 && !!work);
   $('f-work').hidden = !work;
-  $('f-work').textContent = `${work} ×`;
+  $('f-work').replaceChildren(el('span', {}, work), ' ×');
   $('f-work').setAttribute('aria-label', `清除作品篩選「${work}」`);
   drawKinds();
   queueSweep();
@@ -267,6 +299,7 @@ function adjustProgress(c: Candidate, delta: 1 | -1) {
 $('toggle-filters').onclick = () => {
   const toggle = $('toggle-filters');
   toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
+  queueSweep();
 };
 $('clear-filters').onclick = clearFilters;
 $('f-work').onclick = () => { work = ''; reload(); };
@@ -281,10 +314,12 @@ async function refreshProgress() {
     const p = await api<Progress>('/api/discover/progress');
     const previous = progress;
     progress = p;
-    const eta = p.eta_minutes ? `，約剩 ${p.eta_minutes} 分鐘` : '';
-    const summary = p.works_total ? `${scanning() ? '掃描中' : '已掃描'} ${p.works_scanned}／${p.works_total} 部作品${scanning() ? eta : ''}`
+    const summary = p.works_total ? `${scanning() ? '掃描中' : '已掃描'} ${p.works_scanned}/${p.works_total}`
       : scanning() ? '讀取觀看紀錄中…' : '尚無觀看紀錄';
     $('progress-text').textContent = p.error ? `掃描遇到問題：${explain(p.error)}` : summary;
+    // Which work is being searched and how long is left: only where there is room for it.
+    if (!p.error && p.works_total && scanning()) $('progress-text').append(el('span', { className: 'scan-detail' }, ' 部作品',
+      p.current ? `，正在找「${p.current}」` : '', p.eta_minutes ? `，約剩 ${p.eta_minutes >= 90 ? `${Math.round(p.eta_minutes / 60)} 小時` : `${p.eta_minutes} 分鐘`}` : ''));
     drawKinds();
     if (previous && p.candidates > previous.candidates && exhausted) {
       exhausted = false;
@@ -368,23 +403,37 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('pagehide', () => flushSkips(true));
 addEventListener('pageshow', resumeWatcher);
 
-// Sweep uses the viewport edge, independent of the dwell timer. Freeze this
-// exact list before requests start, so later arrivals are never included.
+// Sweep uses the viewport edge, independent of the dwell timer. Only the visit
+// total persists across filters and decisions. A sweep always takes a fresh list.
+const seen = new Set<string>();
 const lookedAt = () => live().filter(({ c, node }) => !busy.has(c.id) && node.getBoundingClientRect().top < innerHeight);
+const sweepBar = $('sweep-bar');
+const sweep = $('sweep');
 let sweepQueued = false;
 function queueSweep() {
   if (sweepQueued) return;
   sweepQueued = true;
   requestAnimationFrame(() => {
     sweepQueued = false;
-    const n = $('view-feed').hidden ? 0 : lookedAt().length;
-    $('sweep-bar').hidden = n < 2;
-    $('sweep').textContent = `看過的 ${n} 張全部不要`;
+    if ($('view-feed').hidden) return;
+    const list = lookedAt();
+    // The first animation frame can precede the observer's initial measurement.
+    if (active()) for (const { c, node } of list) if (node.style.gridRowEnd) seen.add(c.id);
+    const summary = document.getElementById('seen');
+    let host = $('view-feed');
+    if (summary && $('feed-status').getBoundingClientRect().top < innerHeight) {
+      host = summary.parentElement!;
+      summary.hidden = !seen.size;
+      summary.textContent = `這次看過 ${seen.size} 張`;
+    }
+    if (sweepBar.parentElement !== host) host.append(sweepBar);
+    sweepBar.hidden = list.length < 2;
+    sweep.textContent = `看過的 ${list.length} 張全部不要`;
   });
 }
 addEventListener('scroll', queueSweep, { passive: true });
 addEventListener('resize', queueSweep);
-$('sweep').onclick = () => {
+sweep.onclick = () => {
   const list = lookedAt();
   if (list.length) rejectBatch(list, false);
 };
@@ -394,6 +443,7 @@ function removeCard(card: Card): Rejection {
   const place = document.createComment('');
   if (card.node.isConnected) {
     forget(card);
+    masonry.unobserve(card.node);
     cards.set(card.c.id, null);
     card.node.replaceWith(place);
   }
@@ -431,6 +481,7 @@ async function restore(list: Rejection[]) {
         if (!(place ?? card.node).isConnected) { stale = true; continue; }
         if (place) {
           place.replaceWith(card.node);
+          masonry.observe(card.node);
           cards.set(card.c.id, card);
         } else {
           card.skipped = false;
@@ -595,8 +646,10 @@ function openViewer(card: Card) {
     history.pushState({ discoverViewer: true }, '');
   }
   current = card;
+  seen.add(c.id);
   $('v-work').textContent = c.work;
-  $('v-meta').replaceChildren(details(c), el('p', {}, `${KIND_NAME[c.kind] ?? c.kind} · 已有 ${c.have_wallpapers} 張`));
+  const coverage = c.have_wallpapers ? ` · 收藏裡有 ${c.have_wallpapers} 張` : '';
+  $('v-meta').replaceChildren(details(c), el('p', {}, (KIND_NAME[c.kind] ?? c.kind) + coverage));
   if (c.artist) $('v-meta').append(el('p', {}, `作者：${c.artist}`));
   $('v-meta').append(outside(c.source_url, `在 ${source(c)} 查看來源 ↗`));
   updatePosition();
@@ -620,6 +673,7 @@ function closeViewer(fromHistory = false) {
   target.focus({ preventScroll: true });
   opener = null;
   resumeWatcher();
+  queueSweep();
 }
 function step(direction: number) {
   if (!current) return;
@@ -661,7 +715,9 @@ const sourceLabels: Record<string, string> = {
   steam: 'Steam 官方截圖', wallhaven: 'Wallhaven', danbooru: 'Danbooru 插畫', anilist: 'AniList 封面', tmdb: 'TMDB 劇照',
 };
 const options = $<HTMLDetailsElement>('search-options');
-options.open = matchMedia('(min-width: 761px)').matches;
+const phone = matchMedia('(max-width: 760px)');
+options.open = !phone.matches;
+phone.onchange = () => { options.open = !phone.matches; };
 let chosen = new Set(defaults.game);
 function showSources() {
   for (const chip of $('sources').querySelectorAll('button')) {
@@ -691,14 +747,19 @@ async function loadWorks() {
 function searchCard(it: Item, query: Query) {
   const name = it.label || query.title;
   const note = el('div', { className: 'note', role: 'status' });
-  const caption = el('figcaption', { className: 'caption' }, outside(it.source_url, name), details(it));
+  const line = details(it);
+  const link = outside(it.source_url, '來源 ↗');
+  link.setAttribute('aria-label', `查看「${name}」的來源`);
+  line.append(link);
+  const caption = el('figcaption', { className: 'caption' }, line);
   if (it.artist) caption.append(el('p', { className: 'dim' }, `作者：${it.artist}`));
   if (it.decided) caption.append(el('p', {}, it.decided === 'rejected' ? '曾拒絕' : '曾接受'));
   caption.append(note);
   const card = el('figure', { className: 'scard', 'data-id': it.id }, picture(it, name), caption);
+  masonry.observe(card);
   if (it.imported) note.append(el('a', { href: collection(it.imported) }, '已收進來，前往畫廊'));
-  else if (it.have) note.append(match(it.have, '已收藏'));
-  else if (it.similar) note.append(match(it.similar, '疑似重複'));
+  else if (it.have) note.append(match(it.have, '已收藏，和這張'));
+  else if (it.similar) note.append(match(it.similar));
   if (!it.importable || it.source === 'tmdb') {
     note.append(el('p', {}, 'TMDB 條款僅允許預覽與連結，無法存入收藏。'));
     const link = outside(it.source_url, '在 TMDB 開啟 ↗');
@@ -707,13 +768,14 @@ function searchCard(it: Item, query: Query) {
     return card;
   }
 
-  const take = el('button', { className: 'btn primary take', type: 'button', disabled: !!it.imported });
+  let force = !!it.have;
+  const take = el('button', { className: 'btn take', type: 'button', disabled: !!it.imported });
   const label = (text: string) => {
+    take.classList.toggle('primary', !force && !it.imported);
     take.textContent = text;
     take.setAttribute('aria-label', `${text}「${query.title}」`);
   };
-  label(it.imported ? '已收進來' : '收進來');
-  let force = false;
+  label(it.imported ? '已收進來' : force ? '仍然收進來' : '收進來');
   take.onclick = async () => {
     if (take.disabled) return;
     take.disabled = true;
@@ -757,6 +819,8 @@ let searchController: AbortController | undefined;
 function runSearch() {
   const title = input('title').value.trim();
   if (!title) { input('title').focus(); return; }
+  if (phone.matches) input('title').blur();
+  $('status').classList.remove('sr');
   if (!chosen.size) {
     options.open = true;
     $('status').textContent = '請至少選一個來源。';
@@ -769,12 +833,14 @@ function runSearch() {
   const query = { title, kind: select('kind').value, device: select('device').value, workId: select('into').value };
   const sections = new Map([...chosen].map(key => [key, el('section')]));
   const responses = new Map<string, SourceResult>();
-  $('results').replaceChildren(...sections.values(), externalSearch(title));
+  const footer = el('div');
+  for (const node of $('results').querySelectorAll('.scard')) masonry.unobserve(node);
+  $('results').replaceChildren(...sections.values(), footer);
 
   async function searchSources(names: string[]) {
     $('status').textContent = `正在搜尋「${title}」…`;
     for (const key of names) {
-      sections.get(key)!.replaceChildren(el('h2', {}, sourceLabels[key]), skeletons(3));
+      sections.get(key)!.replaceChildren(el('h2', {}, sourceLabels[key]), skeletons(names.length === 1 ? 8 : 4));
     }
     const params = new URLSearchParams({ title, kind: query.kind, device: query.device, sources: names.join(','), limit: '12' });
     let sources: Record<string, SourceResult>;
@@ -789,6 +855,7 @@ function runSearch() {
       const result = sources[key] ?? { ok: false, error: '來源沒有回應', items: [] };
       responses.set(key, result);
       const section = sections.get(key)!;
+      if (result.ok && !result.items.length) { section.remove(); continue; }
       const head = el('h2', {}, sourceLabels[key]);
       section.replaceChildren(head);
       if (result.ok) {
@@ -802,7 +869,21 @@ function runSearch() {
     const results = [...responses.values()];
     const n = results.reduce((sum, r) => sum + r.items.length, 0);
     const failed = results.filter(r => !r.ok).length;
-    const summary = n ? `「${title}」找到 ${n} 張` : failed === results.length ? '搜尋失敗' : '沒有找到，試試作品原名或其他來源';
+    const links = externalSearch(title);
+    if (!n && !failed) {
+      const titleText = `沒有找到「${title}」的桌布`;
+      const empty = stateBlock({ title: titleText, text: '試試作品原名、換個來源，或改選其他裝置。' });
+      empty.append(links);
+      footer.replaceChildren(empty);
+      $('status').classList.add('sr');
+      $('status').textContent = titleText;
+      return;
+    }
+    const empty = [...responses].filter(([, r]) => r.ok && !r.items.length).map(([key]) => SOURCE_NAME[key]);
+    footer.replaceChildren();
+    if (empty.length) footer.append(el('p', { className: 'dim' }, `${empty.join('、')} 沒有找到圖片`));
+    footer.append(links);
+    const summary = n ? `「${title}」找到 ${n} 張` : failed === results.length ? '搜尋失敗' : '沒有找到圖片';
     $('status').textContent = summary + (failed ? `，${failed} 個來源無法使用` : '');
   }
   searchSources([...chosen]);
@@ -813,13 +894,14 @@ function tab(which: 'feed' | 'search') {
   const search = which === 'search';
   if (search) { suspendWatcher(); flushSkips(); }
   $('view-feed').hidden = search;
+  $('progress').hidden = search;
   $('view-search').hidden = !search;
   $('tab-feed').setAttribute('aria-pressed', String(!search));
   $('tab-search').setAttribute('aria-pressed', String(search));
   history.replaceState(null, '', location.pathname + location.search + (search ? '#search' : ''));
   queueSweep();
-  if (search) input('title').focus({ preventScroll: true });
-  else { resumeWatcher(); more(); }
+  if (!search) { resumeWatcher(); more(); }
+  else if (!phone.matches) input('title').focus({ preventScroll: true });
 }
 $('tab-feed').onclick = () => tab('feed');
 $('tab-search').onclick = () => { tab('search'); scrollTo({ top: 0 }); };

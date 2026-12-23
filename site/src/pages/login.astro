@@ -4,6 +4,7 @@ import Shell from '../layouts/Shell.astro';
 <Shell title="登入 · afterimage" page="login">
   <main id="content" class="login">
     <form id="form" autocomplete="on">
+      <img src="/favicon.svg" alt="" width="64" height="64" />
       <h1>登入</h1>
       <p id="why" class="dim">擁有者登入後可以審核收藏、發掘新的桌布。</p>
       <input type="text" name="username" autocomplete="username" value="owner" hidden />
@@ -62,6 +63,8 @@ import Shell from '../layouts/Shell.astro';
 <style>
   .login { display: grid; place-items: center; min-height: calc(100dvh - var(--bar) * 2); padding: 24px 16px; }
   form { width: min(360px, 100%); display: grid; }
+  form img { margin: 0 0 18px -8px; }
+  @media (max-width: 760px) { .login { place-items: start center; padding-top: 7vh; } } /* leaves room for the keyboard */
   h1 { font-size: 26px; font-weight: 600; line-height: 1.3; }
   #why { margin: 6px 0 26px; }
   label { margin-bottom: 6px; font-size: 14px; }
@@ -69,9 +72,9 @@ import Shell from '../layouts/Shell.astro';
   .pw input { width: 100%; min-height: 48px; padding-right: 72px; }
   .pw input[aria-invalid] { border-color: var(--bad); }
   .pw button { position: absolute; inset: 2px 2px 2px auto; min-width: 60px; border: 0; border-radius: 6px; background: none; color: var(--dim); font-size: 14px; }
-  .pw button:hover { color: var(--fg); }
+  @media (hover: hover) { .pw button:hover { color: var(--fg); } }
   #msg { min-height: 1.5em; margin: 8px 0 12px; color: var(--bad); font-size: 14px; }
   #go { min-height: 48px; font-size: 15px; }
   .back { justify-self: center; margin-top: 14px; padding: 10px; color: var(--dim); font-size: 14px; text-underline-offset: 3px; }
-  .back:hover { color: var(--fg); }
+  @media (hover: hover) { .back:hover { color: var(--fg); } }
 </style>

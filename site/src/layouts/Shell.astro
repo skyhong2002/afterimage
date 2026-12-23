@@ -19,6 +19,7 @@ const places = [
     <meta name="theme-color" content="#0b0b0e" />
     <title>{title}</title>
     {description && <meta name="description" content={description} />}
+    <noscript><style>main, .tmdb { display: none !important; }</style></noscript>
   </head>
   <body data-page={page}>
     <a class="skip" href="#content">跳到內容</a>

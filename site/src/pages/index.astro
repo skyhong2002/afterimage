@@ -10,6 +10,7 @@ const chevron = { prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7' };
 
   <main id="content">
     <h1 class="sr">桌布收藏</h1>
+    <p id="loading" class="sr" role="status">正在載入收藏</p>
     <section id="review-head" aria-label="審核進度" hidden>
       <div><h2 id="rv-title"></h2><p id="rv-count" class="dim"></p></div>
       <div class="rv-track" aria-hidden="true"><i id="rv-fill"></i></div>
@@ -44,7 +45,7 @@ const chevron = { prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7' };
       <button id="next" class="v-round v-next" type="button" aria-label="下一張"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={chevron.next} /></svg></button>
     </div>
     <div id="lb-panel" class="v-panel">
-      <h2 id="lb-cap"></h2>
+      <h2 id="lb-cap" tabindex="-1" autofocus></h2>
       <p class="lb-line"><span id="lb-meta"></span><span id="lb-pal" aria-hidden="true"></span></p>
 
       <section id="lb-review" aria-label="審核" hidden>
@@ -72,7 +73,7 @@ const chevron = { prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7' };
       <a id="lb-open" class="btn" target="_blank" rel="noopener">開啟原圖 <small id="lb-size"></small></a>
 
       <section id="lb-trail-wrap" hidden>
-        <h3>走過的路</h3>
+        <h3>思緒軌跡</h3>
         <div id="lb-trail"></div>
       </section>
       <section id="lb-rel">
@@ -103,9 +104,9 @@ const chevron = { prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7' };
 
   /* filters */
   #tools { position: sticky; top: var(--bar); z-index: 5; display: flex; align-items: center; gap: 10px; padding: 6px var(--gutter) 10px; background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(12px); }
-  #work { width: 170px; flex: none; } #work.on { border-color: var(--fg); }
-  #emotions { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 3px; margin: -3px; }
-  #emotions .chip { flex: none; padding: 3px 11px; } #emotions .zero:not([aria-pressed=true]) { opacity: .45; }
+  #work { width: 152px; flex: none; } #device button { padding: 4px 11px; } #work.on { border-color: var(--fg); }
+  #emotions { display: flex; gap: 5px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 3px; margin: -3px; }
+  #emotions .chip { flex: none; padding: 3px 9px; gap: 6px; } #emotions .zero:not([aria-pressed=true]) { opacity: .45; }
   .tally { display: flex; align-items: center; gap: 2px; margin-left: auto; white-space: nowrap; color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
   #clear { color: var(--joy); padding: 4px 8px; }
 
@@ -121,12 +122,12 @@ const chevron = { prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7' };
   .card:focus-visible { outline-offset: 3px; }
   @media (min-width: 641px) {
     .cap { position: absolute; inset: auto 0 0; padding: 34px 12px 10px; background: linear-gradient(transparent, #000c); opacity: 0; transition: opacity .18s; }
-    .card:hover .cap, .card:focus-visible .cap, .card.broken .cap { opacity: 1; } .card:hover img { scale: 1.025; }
+    @media (hover: hover) { .card:hover .cap, .card:focus-visible .cap, .card.broken .cap { opacity: 1; } } @media (hover: hover) { .card:hover img { scale: 1.025; } }
   }
   @media (hover: none) and (min-width: 641px) { .cap { opacity: 1; } }
 
   /* the viewer's column */
-  #lb-cap { font-size: 22px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  #lb-cap { outline: none; font-size: 22px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
   .lb-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0 16px; color: var(--dim); font-size: 14px; }
   #lb-pal { display: inline-flex; } #lb-pal i { width: 18px; height: 18px; margin-left: -5px; border-radius: 50%; border: 1.5px solid var(--bg); } #lb-pal i:first-child { margin-left: 0; }
   #lb-tags { display: flex; flex-wrap: wrap; gap: 8px; } #lb-tags .chip { max-width: 100%; white-space: normal; text-align: left; }
@@ -136,11 +137,11 @@ const chevron = { prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7' };
   #lb-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; } #lb-tabs .chip { padding: 3px 11px; }
   #lb-sim { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   #lb-sim button, #lb-trail button { position: relative; padding: 0; border: 0; border-radius: 5px; overflow: hidden; background: var(--surface); }
-  #lb-sim button { aspect-ratio: 16 / 10; } #lb-sim img { display: block; width: 100%; height: 100%; object-fit: cover; transition: opacity .15s; } #lb-sim button:hover img { opacity: .75; }
+  #lb-sim button { aspect-ratio: 16 / 10; } #lb-sim img { display: block; width: 100%; height: 100%; object-fit: cover; transition: opacity .15s; } @media (hover: hover) { #lb-sim button:hover img { opacity: .75; } }
   #lb-sim kbd { position: absolute; left: 5px; top: 5px; border: 0; background: #0b0b0ed9; opacity: 1; }
-  #lb-trail { display: flex; gap: 6px; overflow-x: auto; padding: 3px; margin: -3px; scrollbar-width: thin; } #lb-trail button { flex: none; height: 48px; } #lb-trail img { display: block; height: 100%; width: auto; }
+  #lb-trail { display: flex; gap: 6px; overflow-x: auto; padding: 3px; margin: -3px; scrollbar-width: thin; } #lb-trail button { flex: none; height: 48px; } #lb-trail img { display: block; height: 100%; width: auto; min-width: 44px; object-fit: cover; }
   #lb-out { margin-top: 22px; border-top: 1px solid var(--line); } #lb-out summary { padding: 13px 0; cursor: pointer; font-size: 14px; font-weight: 600; }
-  #lb-links { margin: 0 0 10px; font-size: 14px; } #lb-links dt { color: var(--dim); font-size: 13px; } #lb-links dd { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 2px 0 12px; } #lb-links a { display: inline-block; padding: 4px 0; text-decoration-color: var(--line-2); text-underline-offset: 4px; } #lb-links a:hover { text-decoration-color: var(--fg); }
+  #lb-links { margin: 0 0 10px; font-size: 14px; } #lb-links dt { color: var(--dim); font-size: 13px; } #lb-links dd { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 2px 0 12px; } #lb-links a { display: inline-block; padding: 4px 0; text-decoration-color: var(--line-2); text-underline-offset: 4px; } @media (hover: hover) { #lb-links a:hover { text-decoration-color: var(--fg); } }
   #keys, #keys-review { margin-top: 14px; }
   #lb-fail { position: absolute; bottom: 16px; padding: 8px 14px; border-radius: var(--radius); background: #0b0b0ee6; font-size: 14px; } #lb-fail button { min-height: 32px; border: 0; background: none; color: var(--joy); font-weight: 600; }
 
@@ -150,7 +151,7 @@ const chevron = { prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7' };
   #lb-review h3 { margin: 18px 0 8px; } .rv-head { display: flex; align-items: end; justify-content: space-between; } #rv-clear { margin-bottom: 2px; padding: 4px 8px; font-size: 13px; }
   #rv-emo { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .rv-emo { display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: 14px; } .rv-emo kbd { margin-left: auto; }
-  .rv-emo:hover { border-color: var(--dim); } .rv-emo[aria-pressed=true] { border-color: var(--fg); background: var(--surface-2); font-weight: 600; }
+  @media (hover: hover) { .rv-emo:hover { border-color: var(--dim); } } .rv-emo[aria-pressed=true] { border-color: var(--fg); background: var(--surface-2); font-weight: 600; }
   #rv-works { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; } #rv-works .chip { max-width: 100%; } #rv-works .chip span:first-child { overflow: hidden; text-overflow: ellipsis; }
   #rv-input { width: 100%; min-height: 40px; }
   #rv-new { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 8px; padding: 12px; border: 1px solid var(--line-2); border-radius: var(--radius); font-size: 14px; } #rv-new p { grid-column: 1 / -1; overflow-wrap: anywhere; }
@@ -160,19 +161,20 @@ const chevron = { prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7' };
   body.review #lb-tags, body.review #lb-status { display: none; } /* the form above already shows both */
   #rv-bar { display: grid; grid-template-columns: auto 1fr; gap: 10px; } #rv-bar .btn { min-height: 46px; }
   body.review #lightbox { --toast-lift: 84px; }
+  @media (max-width: 760px) { body.review .v-stage { min-height: 0; } body.review .v-stage > img { max-height: 32dvh; } }
+  @media (max-width: 760px) and (max-height: 700px) { body.review .v-stage > img { max-height: 24dvh; } } /* picture and emotions on one screen */
 
   @media (pointer: coarse) { .rv-emo, #rv-input { min-height: 46px; } #lb-links a { padding: 11px 0; } }
-  @media (max-width: 1180px) { #tools { flex-wrap: wrap; } #emotions { order: 5; width: calc(100% + 6px); } }
+  @media (max-width: 1400px) { #tools { flex-wrap: wrap; } #emotions { order: 5; width: calc(100% + 6px); } }
   @media (max-width: 640px) {
     .top { gap: 10px; } .top:has(#search:not([hidden])) .brand b, .top:has(#search:not([hidden])) .brand span { display: none; }
-    #tools { gap: 8px; padding-bottom: 8px; } #work { flex: 1 1 100px; width: 0; } .tally { width: 100%; order: 6; margin: 0; min-height: 24px; justify-content: space-between; } #clear { min-height: 32px; margin: -4px 0; }
-    #device button { padding: 4px 11px; }
+    #tools { gap: 8px; padding-bottom: 8px; } #work { flex: 1 1 100px; width: 0; } .tally { width: 100%; order: 6; margin: 0; min-height: 24px; justify-content: space-between; } .tally:has(#clear[hidden]) { display: none; } /* the first chip already shows the total */ #clear { min-height: 32px; margin: -4px 0; }
     #emotions { width: 100vw; margin: 0 calc(var(--gutter) * -1); padding: 2px var(--gutter); }
     #review-head { flex-wrap: wrap; padding: 14px; } .rv-track { order: 1; flex: 1 0 100%; } #rvfilter, #rv-start { order: 2; flex: 1; }
     #grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1px; gap: 0 10px; } #grid::after { content: none; }
     .card { aspect-ratio: auto; border-radius: 0; overflow: visible; background: none; grid-row-end: span 130; }
     .card .pic { position: relative; height: auto; aspect-ratio: var(--ar); border-radius: 6px; overflow: hidden; background: var(--surface); }
     .cap { padding-top: 5px; color: var(--dim); }
-    .card.skeleton { height: 110px; border-radius: 6px; background: var(--surface); }
+    .card.skeleton { height: 110px; border-radius: 6px; background: var(--surface-2); }
   }
 </style>

@@ -237,6 +237,7 @@ function show(it: Item) {
   const fresh = shownId !== it.id || !box.open;
   if (fresh) { shownId = it.id; loadPicture(it); }
   $('lb-pos').textContent = queue[pos] === it ? `${pos + 1} / ${queue.length}` : '沿著聯想';
+  $('prev').hidden = $('next').hidden = queue.length < 2;
   $('lb-cap').textContent = it.caption;
   $('lb-meta').textContent = `${it.device === 'phone' ? '手機' : '桌面'} · ${it.w}×${it.h}`;
   $<HTMLAnchorElement>('lb-open').href = it.raw;
@@ -271,7 +272,9 @@ function show(it: Item) {
   if (fresh) { box.scrollTop = 0; $('lb-panel').scrollTop = 0; }
   if (!box.open) {
     // Its own history entry, so the phone's back button closes the picture and not the site.
-    history.pushState({ viewer: true }, '', address('#' + it.id));
+    // Coming back to it with Forward, that entry already exists.
+    if (!history.state?.viewer) history.pushState({ viewer: true }, '', address('#' + it.id));
+    tabbed = false;
     box.showModal();
   } else history.replaceState(history.state, '', address('#' + it.id));
   const after = queue[(pos + 1) % queue.length];
@@ -299,11 +302,15 @@ function cycleMode() {
   }
 }
 
+// Enter means "confirm" in review, unless the owner has tabbed to a control and is pressing that one.
+let tabbed = false;
+document.addEventListener('pointerdown', () => { tabbed = false; }, true);
 document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Tab') tabbed = true;
   if (!box.open || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const target = ev.target as HTMLElement | null;
   if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return; // typing: leave keys alone
-  if (ev.key === 'Enter' && target?.closest('button, a, summary')) return;         // a focused control answers Enter itself
+  if (ev.key === 'Enter' && tabbed && target?.closest('button, a, summary')) return;
   if (reviewOn && reviewKey(ev)) { ev.preventDefault(); return; }
   if (ev.key === 'ArrowLeft') step(-1);
   else if (ev.key === 'ArrowRight') step(1);
@@ -420,7 +427,8 @@ function nextUnreviewed() {
     const c = queue[(pos + k) % queue.length];
     if (!c.reviewed) { go(c, 'fresh'); return; }
   }
-  toast(items.every((i) => i.reviewed) ? '全部審核完了' : '這個範圍都審核完了', { tone: 'ok', action: { label: '回列表', run: () => box.close() } });
+  box.close();
+  toast(items.every((i) => i.reviewed) ? '全部審核完了' : '這個範圍都審核完了', { tone: 'ok' });
 }
 function confirmAndNext(it: Item) { touch(it); nextUnreviewed(); }
 
@@ -452,7 +460,8 @@ function renderReview(it: Item) {
     : [el('span', { className: 'dim', textContent: '未歸類' })]));
   $('rv-clear').hidden = !it.works.length;
   $('rv-personal').setAttribute('aria-checked', String(it.personal));
-  $('rv-confirm-text').textContent = it.reviewed ? '下一張未審核' : '確認並下一張';
+  $('rv-confirm-text').textContent = !it.reviewed ? '確認並下一張' : queue.some((i) => !i.reviewed) ? '下一張未審核' : '回到列表';
+  $('rv-skip').hidden = !queue.some((i) => !i.reviewed && i !== it);
 }
 
 // ================= start =================
@@ -468,7 +477,7 @@ async function load() {
     grid.replaceChildren();
     notice.replaceChildren(stateBlock({ tone: 'bad', title: '收藏暫時讀不到', text: `${explain(e)}。你的收藏沒有受影響。`, actions: [{ label: '再試一次', run: load, primary: true }] }));
     return;
-  } finally { grid.removeAttribute('aria-busy'); }
+  } finally { grid.removeAttribute('aria-busy'); $('loading').textContent = ''; }
 
   byId = new Map(items.map((i) => [i.id, i]));
   workTitle = new Map(works.map((w) => [w.id, w.title]));

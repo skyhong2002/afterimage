@@ -5,46 +5,50 @@ import Shell from '../layouts/Shell.astro';
 <Shell title="發掘 · afterimage" page="discover" tmdb>
   <main id="content">
     <div class="discover-head row">
-      <h1>發掘</h1>
+      <h1>發掘 <small class="dim">夢境製作所</small></h1>
       <div class="segment" role="group" aria-label="發掘方式">
         <button id="tab-feed" type="button" aria-controls="view-feed" aria-pressed="true">推薦</button>
         <button id="tab-search" type="button" aria-controls="view-search" aria-pressed="false">搜尋</button>
       </div>
-      <p id="visit" class="dim">這次加入 0 張 · 不要 0 張 · 略過 0 張</p>
+      <p id="visit" class="dim" hidden></p>
+      <div id="progress" class="row">
+        <p id="progress-text" class="dim">讀取掃描進度中…</p>
+        <button id="rescan" class="btn quiet">重新掃描</button>
+        <div id="filter-summary" class="row">
+          <button id="toggle-filters" class="btn" aria-expanded="false" aria-controls="filters">篩選</button>
+          <button id="f-work" type="button" class="chip" hidden></button>
+          <button id="clear-filters" class="btn quiet" hidden>清除篩選</button>
+        </div>
+      </div>
     </div>
 
     <section id="view-feed" aria-labelledby="tab-feed">
-      <div id="progress" class="row">
-        <button id="toggle-filters" class="btn" aria-expanded="false" aria-controls="filters">篩選</button>
-        <button id="clear-filters" class="btn quiet" hidden>清除篩選</button>
-        <p id="progress-text" class="dim">正在讀取掃描進度…</p>
-        <button id="rescan" class="btn quiet">重新掃描</button>
-      </div>
-      <div id="filters" class="row">
-        <div id="kinds" class="row" role="group" aria-label="作品類型"></div>
-        <select id="f-source" class="field" aria-label="來源">
-          <option value="">所有來源</option>
-          <option value="steam">Steam 截圖</option>
-          <option value="wallhaven">Wallhaven</option>
-          <option value="danbooru">Danbooru 插畫</option>
-        </select>
-        <select id="f-device" class="field" aria-label="裝置">
-          <option value="">桌面和手機</option>
-          <option value="desktop">桌面</option>
-          <option value="phone">手機</option>
-        </select>
-        <label class="check"><input id="f-uncovered" type="checkbox" />只看還沒有桌布的作品</label>
-      </div>
-      <button id="f-work" type="button" class="chip" hidden></button>
-      <div class="auto row">
-        <label class="check"><input id="f-autoskip" type="checkbox" role="switch" aria-describedby="skip-hint" checked />自動略過</label>
-        <p id="skip-hint" class="dim">圖片露出六成滿 0.8 秒，滑出畫面上方就標為「不要」。快滑不算，略過後可救回。</p>
+      <div id="feed-tools">
+        <div id="filters" class="row">
+          <div id="kinds" class="row" role="group" aria-label="作品類型"></div>
+          <select id="f-source" class="field" aria-label="來源">
+            <option value="">所有來源</option>
+            <option value="steam">Steam 截圖</option>
+            <option value="wallhaven">Wallhaven</option>
+            <option value="danbooru">Danbooru 插畫</option>
+          </select>
+          <select id="f-device" class="field" aria-label="裝置">
+            <option value="">桌面和手機</option>
+            <option value="desktop">桌面</option>
+            <option value="phone">手機</option>
+          </select>
+          <label class="check"><input id="f-uncovered" type="checkbox" />只看還沒有桌布的作品</label>
+        </div>
+        <div class="auto row">
+          <label class="check"><input id="f-autoskip" type="checkbox" role="switch" aria-describedby="skip-hint" checked />自動略過</label>
+          <p id="skip-hint" class="dim">看過再往下滑走的圖會標成「不要」。快速滑過不算，也可以救回。</p>
+        </div>
       </div>
       <div id="grid" class="pictures"></div>
       <div id="feed-status"></div>
       <div id="sentinel"></div>
       <div id="sweep-bar" hidden>
-        <button id="sweep" type="button" class="btn reject"></button>
+        <button id="sweep" type="button" class="btn"></button>
       </div>
     </section>
 
@@ -120,96 +124,122 @@ import Shell from '../layouts/Shell.astro';
 </script>
 
 <style is:global>
-  #content { padding: 12px var(--gutter) 86px; overflow-wrap: anywhere; }
-  #content :is(.btn, .chip, .field, .segment button), #toast :is(a, button) { min-height: 44px; max-width: 100%; white-space: normal; }
+  #content { padding: 6px var(--gutter) 48px; overflow-wrap: anywhere; }
+  #content :is(.btn, .chip, .field, .segment, .segment button) { max-width: 100%; white-space: normal; }
   #content .chip { font-size: 14px; }
   .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-  .discover-head { gap: 8px 18px; margin-bottom: 12px; }
+  .discover-head { gap: 4px 16px; margin-bottom: 8px; }
   .discover-head h1 { font-size: 1.4rem; font-weight: 600; }
+  .discover-head small { font-size: 14px; font-weight: 400; }
   #visit, #progress, .auto, .details, .note, #v-note { font-size: 14px; }
-  #visit { margin-left: auto; font-variant-numeric: tabular-nums; }
-  #progress { border-top: 1px solid var(--line); }
-  #progress-text { flex: 1; }
+  #visit, #progress { font-variant-numeric: tabular-nums; }
+  #progress { margin-left: auto; }
   #rescan { padding-inline: 6px; }
-  #toggle-filters { display: none; }
-  #f-work { margin-top: 8px; }
-  .check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+  #toggle-filters, #content:has(#feed-tools[hidden]) #filter-summary { display: none; }
+  #content #f-work { max-width: min(15em, 50vw); }
+  #f-work span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .check { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
   .check input { flex: none; width: 18px; height: 18px; accent-color: var(--fg); margin: 0; }
-  .auto { margin: 6px 0 14px; gap: 0 12px; }
+  .auto { margin: 2px 0 8px; gap: 0 10px; }
   #f-autoskip { appearance: none; width: 36px; height: 22px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--surface-2); cursor: pointer; }
   #f-autoskip::before { content: ''; display: block; width: 14px; height: 14px; margin: 3px; border-radius: 50%; background: var(--dim); }
   #f-autoskip:checked { background: var(--fg); }
   #f-autoskip:checked::before { margin-left: 17px; background: var(--bg); }
 
-  .pictures { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); }
-  .pictures .skeleton { aspect-ratio: 1.15; }
-  .card, .scard { display: flex; flex-direction: column; position: relative; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-  .picture { display: grid; place-items: center; position: relative; width: 100%; aspect-ratio: 16/9; flex-grow: 1; padding: 0; background: #050507; border: 0; border-radius: var(--radius) var(--radius) 0 0; overflow: hidden; }
+  /* Each grid item keeps its intrinsic height. The observer reserves space below it. */
+  .pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); column-gap: 16px; grid-auto-rows: 4px; align-items: start; }
+  .card, .scard { grid-row-end: span 82; position: relative; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .picture { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); position: relative; width: 100%; aspect-ratio: 16/9; padding: 0; background: var(--bg); border: 0; border-radius: var(--radius) var(--radius) 0 0; overflow: hidden; }
   button.picture { cursor: zoom-in; }
-  .picture.portrait { aspect-ratio: 4/5; max-height: min(52dvh, 480px); }
-  .picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  .caption { padding: 4px 14px 12px; }
-  .work, .caption > a, #v-info a, .out a, .note a, #toast a { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; }
-  .work { padding: 0; background: none; border: none; text-align: left; font-weight: 600; }
-  .work:hover { text-decoration: underline; }
-  .coverage { margin-left: auto; font-size: 14px; color: var(--dim); }
-  .details { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--dim); }
-  .decisions { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
-  .card .decisions { padding: 0 14px 14px; }
+  .picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .picture.portrait { aspect-ratio: auto; }
+  .portrait img { position: static; width: min(100%, 26dvh); height: auto; aspect-ratio: 4/5; object-fit: contain; }
+  .picture .dim { position: absolute; }
+  .caption { padding: 2px 10px 5px; }
+  .work, .details a, #v-info a, .out a, .note a, #toast a { display: inline-flex; align-items: center; min-height: 36px; max-width: 100%; }
+  .work { display: block; min-height: 30px; padding: 0; background: none; border: none; text-align: left; font-weight: 600; }
+  @media (hover: hover) { .work:hover { text-decoration: underline; } }
+  .coverage { margin-left: auto; font-size: 13px; color: var(--dim); }
+  .details { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; color: var(--dim); }
+  .details a { margin-left: auto; }
+  .decisions { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 8px; }
+  .card .decisions { padding: 0 10px 8px; }
   .card.skipped > :not(.rescue) { opacity: .32; }
   .rescue { position: absolute; top: 45%; left: 50%; translate: -50% -50%; }
-  .note:not(:empty), #v-note:not(:empty) { margin-top: 10px; }
+  .note:not(:empty), #v-note:not(:empty) { margin-top: 8px; }
   .match { display: flex; align-items: center; gap: 12px; padding-block: 6px; }
   .match img { width: 42%; height: 88px; object-fit: contain; background: var(--bg); border-radius: 4px; }
+  .match small { display: block; color: var(--dim); font-size: 12px; }
   .error { color: var(--bad); }
+  .placeholders { grid-auto-rows: auto; row-gap: 12px; }
+  .placeholders figure { grid-row-end: auto; padding-bottom: 100px; }
+  .picture.skeleton { background: var(--surface-2); }
   #feed-status { text-align: center; color: var(--dim); }
   #feed-status .state { color: var(--fg); padding-block: 8vh; }
-  #grid:not(:empty) + #feed-status .state { padding-block: 36px; }
+  #grid:not(:empty) + #feed-status .state { padding-block: 24px; }
   #grid:not(:empty) + #feed-status .state-orb { display: none; }
   #sentinel { height: 1px; }
-  #sweep-bar { position: fixed; z-index: 5; inset: auto var(--gutter) calc(var(--tabs) + 14px); text-align: center; pointer-events: none; }
-  #sweep { border-radius: 24px; pointer-events: auto; box-shadow: 0 6px 20px #0009; }
-  body:has(#sweep-bar:not([hidden])) > #toast { --toast-lift: calc(var(--tabs) + 48px); }
+  /* A strip of its own along the bottom edge: floating, it covered the buttons of whatever card was under it. */
+  #sweep-bar { position: fixed; z-index: 5; inset: auto 0 var(--tabs); }
+  #view-feed > #sweep-bar #sweep { width: 100%; min-height: 44px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: #111116; }
+  .state #sweep-bar { position: static; }
+  body:has(#toast:not([hidden])) #sweep-bar { display: none; }
   #toast { flex-wrap: wrap; overflow-wrap: anywhere; }
   #toast a { text-underline-offset: 3px; }
 
   #viewer { --toast-lift: calc(66px + env(safe-area-inset-bottom)); }
-  #v-img { width: 100%; height: 100%; }
   #v-load { position: absolute; bottom: 12px; max-width: 85%; padding: 6px 12px; background: #0b0b0edd; border-radius: var(--radius); }
   #v-work, #results h2 { font-size: 1.15rem; font-weight: 600; }
   #v-meta { margin: 10px 0 20px; color: var(--dim); }
   #v-meta > * { margin-bottom: 6px; }
   #v-meta a { color: var(--fg); }
-  #v-note .match img { height: 124px; background: var(--surface); }
+  #v-note h3 { font-size: 15px; font-weight: 500; }
+  #v-note .match { display: block; }
+  #v-note .match img { display: block; width: 100%; height: auto; max-height: 44dvh; background: var(--surface); }
 
   .query { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 8px; }
   #form { max-width: 960px; }
-  #search-options summary { cursor: pointer; padding: 12px 0; min-height: 44px; color: var(--dim); }
-  #into { max-width: min(100%, 22em); }
+  #search-options { margin-top: 8px; }
+  #search-options summary { display: none; }
+  #into { width: 18em; }
   .guide { margin: 6vh auto; max-width: 36em; }
   .guide p { margin: 8px 0 24px; }
   .guide dl { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 12px 20px; }
   .guide dd { margin: 0; color: var(--dim); }
   #status:not(:empty), #results section { margin-top: 20px; }
-  #results h2 { margin-bottom: 12px; }
+  #results section h2 { margin-bottom: 12px; }
   #results h2 small { font-weight: 400; margin-left: 12px; }
-  .take { margin: auto 14px 14px; }
-  .out { margin-top: 24px; gap: 4px 18px; }
+  .scard { display: flex; flex-direction: column; }
+  .take { margin: 0 10px 10px; }
+  .out { margin-top: 16px; gap: 4px 18px; }
+  #results .state { max-width: 640px; padding-block: 8vh; }
+  .state .out { justify-content: center; }
+
+  @media (pointer: coarse) {
+    .check, .work, .details a, #v-info a, .out a, .note a, #toast :is(a, button) { min-height: 44px; }
+  }
   @media (max-width: 760px) {
-    .discover-head { justify-content: space-between; }
-    #visit { width: 100%; margin: 0; }
+    html { scroll-padding-bottom: calc(106px + env(safe-area-inset-bottom)); }
+    .discover-head { justify-content: space-between; margin-bottom: 4px; }
+    #progress, #visit { width: 100%; }
+    .discover-head { row-gap: 8px; }
+    #progress { row-gap: 8px; }
+    #progress-text { flex: 1; } .scan-detail { display: none; }
     #toggle-filters { display: inline-flex; }
-    #progress { padding-block: 8px; }
-    #progress-text { flex-basis: 7em; }
-    #progress:has([aria-expanded=false]) + #filters { display: none; }
-    #filters { padding: 4px 0 12px; }
+    #content:has(#toggle-filters[aria-expanded=false]) #filters { display: none; }
+    #filter-summary:has(.chip:not([hidden]), #clear-filters:not([hidden])) { flex-basis: 100%; }
+    #filters { padding-block: 6px; }
     #filters select { flex: 1 1 8em; }
-    .auto { align-items: flex-start; margin-top: 0; }
-    #skip-hint { flex: 1 1 12em; }
-    #v-img { height: auto; }
-    #viewer:has(#v-note:not(:empty)) #v-img { max-height: 40dvh; }
-    #v-note .match img { height: 88px; }
+    #skip-hint { flex: 1 1 10em; }
+    .portrait img { width: min(100%, 42dvh); }
+    #v-stage { flex: 1 0 220px; grid-template-rows: minmax(0, 1fr); }
+    #v-img { height: 100%; max-height: none; }
+    #v-info { flex: none; padding-bottom: 8px; }
+    #v-meta { margin-bottom: 0; }
+    #v-note .match { display: flex; }
+    #v-note .match img { width: 42%; height: 88px; }
     .query { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
     #title { grid-column: 1/-1; }
+    #search-options summary { display: list-item; cursor: pointer; padding: 10px 0; min-height: 44px; color: var(--dim); }
   }
 </style>
