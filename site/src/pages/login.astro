@@ -1,60 +1,77 @@
 ---
+import Shell from '../layouts/Shell.astro';
 ---
+<Shell title="登入 · afterimage" page="login">
+  <main id="content" class="login">
+    <form id="form" autocomplete="on">
+      <h1>登入</h1>
+      <p id="why" class="dim">擁有者登入後可以審核收藏、發掘新的桌布。</p>
+      <input type="text" name="username" autocomplete="username" value="owner" hidden />
+      <label for="pw">密碼</label>
+      <div class="pw">
+        <input id="pw" class="field" name="password" type="password" autocomplete="current-password" required autofocus aria-describedby="msg" />
+        <button id="reveal" type="button" aria-pressed="false" aria-controls="pw">顯示</button>
+      </div>
+      <p id="msg" role="alert"></p>
+      <button id="go" class="btn primary" type="submit">登入</button>
+      <a class="back" href="/">只看畫廊不用登入</a>
+    </form>
+  </main>
+</Shell>
 
-<!doctype html>
-<html lang="zh-Hant">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="robots" content="noindex" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#0b0b0e" />
-    <title>登入 · afterimage</title>
-  </head>
-  <body>
-    <main>
-      <h1><a href="/"><img class="mark" src="/favicon.svg" alt="" width="24" height="24" />afterimage</a> <span>殘影</span></h1>
-      <form id="form" autocomplete="on">
-        <label for="pw">密碼</label>
-        <input id="pw" name="password" type="password" autocomplete="current-password" required autofocus />
-        <button type="submit">登入</button>
-        <p id="msg" role="alert"></p>
-      </form>
-    </main>
+<script>
+  import { $ } from '../lib/ui';
+  const pw = $<HTMLInputElement>('pw'), go = $<HTMLButtonElement>('go'), msg = $('msg'), reveal = $('reveal');
+  // only ever go back to a path on this site
+  const raw = new URLSearchParams(location.search).get('next') ?? '/';
+  const next = /^\/(?![/\\])/.test(raw) ? raw : '/';
+  if (next.startsWith('/discover')) $('why').textContent = '「發掘」只有擁有者能用。登入後會直接帶你過去。';
+  if (next.includes('review=1')) $('why').textContent = '「審核」只有擁有者能用。登入後會直接帶你過去。';
 
-    <script>
-      const form = document.getElementById('form') as HTMLFormElement;
-      const msg = document.getElementById('msg')!;
-      // only ever go back to a path on this site
-      const raw = new URLSearchParams(location.search).get('next') ?? '/';
-      const next = raw.startsWith('/') && !raw.startsWith('//') ? raw : '/';
+  reveal.addEventListener('click', () => {
+    const show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    reveal.setAttribute('aria-pressed', String(show));
+    reveal.textContent = show ? '隱藏' : '顯示';
+    pw.focus();
+  });
 
-      form.addEventListener('submit', async (ev) => {
-        ev.preventDefault();
-        msg.textContent = '';
-        const r = await fetch('/api/login', {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ password: (document.getElementById('pw') as HTMLInputElement).value }),
-        });
-        if (r.ok) { location.assign(next); return; }
-        msg.textContent = r.status === 429 ? '嘗試次數太多,請稍後再試' : '密碼不正確';
-      });
-    </script>
+  function fail(text: string, retype: boolean) {
+    msg.textContent = text;
+    pw.toggleAttribute('aria-invalid', retype);
+    if (retype) pw.select();
+    pw.focus();
+  }
 
-    <style is:global>
-      :root { color-scheme: dark; --bg: #0b0b0e; --fg: #e8e6e3; --dim: #8a8a93; --line: #23232a; }
-      * { box-sizing: border-box; }
-      body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, "Noto Sans TC", sans-serif; display: grid; place-items: center; min-height: 100vh; }
-      main { width: min(340px, 90vw); }
-      h1 { font-size: 20px; font-weight: 600; margin: 0 0 24px; }
-      h1 .mark { width: 1.7em; height: 1.7em; vertical-align: -0.5em; margin: 0 6px 0 -4px; }
-      h1 a { color: inherit; text-decoration: none; }
-      h1 span { color: var(--dim); font-weight: 400; margin-left: 6px; }
-      label { display: block; color: var(--dim); font-size: 13px; margin-bottom: 6px; }
-      input { width: 100%; background: #15151a; color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font: inherit; }
-      button { margin-top: 14px; width: 100%; font: inherit; color: var(--fg); background: #1f3a2a; border: 1px solid #2f6b45; border-radius: 8px; padding: 10px; cursor: pointer; }
-      #msg { color: #ff7b72; min-height: 1.5em; font-size: 13px; margin: 10px 0 0; }
-    </style>
-  </body>
-</html>
+  $('form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (go.disabled) return;
+    msg.textContent = ''; pw.removeAttribute('aria-invalid');
+    go.disabled = true; go.textContent = '登入中…';
+    try {
+      const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw.value }) });
+      if (r.ok) { location.assign(next); return; }
+      if (r.status === 401) fail('密碼不正確，再試一次。', true);
+      else if (r.status === 429) fail('試太多次了，請等 15 分鐘再登入。', false);
+      else fail(`伺服器暫時出了問題（${r.status}），密碼還留著，稍後再按一次。`, false);
+    } catch { fail('連不上伺服器。密碼還留著，網路恢復後再按一次。', false); }
+    go.disabled = false; go.textContent = '登入';
+  });
+</script>
+
+<style>
+  .login { display: grid; place-items: center; min-height: calc(100dvh - var(--bar) * 2); padding: 24px 16px; }
+  form { width: min(360px, 100%); display: grid; }
+  h1 { font-size: 26px; font-weight: 600; line-height: 1.3; }
+  #why { margin: 6px 0 26px; }
+  label { margin-bottom: 6px; font-size: 14px; }
+  .pw { position: relative; }
+  .pw input { width: 100%; min-height: 48px; padding-right: 72px; }
+  .pw input[aria-invalid] { border-color: var(--bad); }
+  .pw button { position: absolute; inset: 2px 2px 2px auto; min-width: 60px; border: 0; border-radius: 6px; background: none; color: var(--dim); font-size: 14px; }
+  .pw button:hover { color: var(--fg); }
+  #msg { min-height: 1.5em; margin: 8px 0 12px; color: var(--bad); font-size: 14px; }
+  #go { min-height: 48px; font-size: 15px; }
+  .back { justify-self: center; margin-top: 14px; padding: 10px; color: var(--dim); font-size: 14px; text-underline-offset: 3px; }
+  .back:hover { color: var(--fg); }
+</style>
