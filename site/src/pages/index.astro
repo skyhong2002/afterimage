@@ -85,7 +85,7 @@ const chevron = { prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7' };
         <div id="lb-sim"></div>
       </section>
       <details id="lb-out"><summary>往外找更多</summary><dl id="lb-links"></dl></details>
-      <p id="keys" class="keys"><kbd>←</kbd> <kbd>→</kbd> 切換　<kbd>1</kbd>–<kbd>8</kbd> 跳到聯想　<kbd>T</kbd> 換聯想方式　<kbd>Backspace</kbd> 退一步　<kbd>F</kbd> 只看圖片　<kbd>Esc</kbd> 關閉</p>
+      <p id="keys" class="keys"><kbd>←</kbd> <kbd>→</kbd> 切換　<kbd>1</kbd>–<kbd>9</kbd> 跳到聯想　<kbd>T</kbd> 換聯想方式　<kbd>Backspace</kbd> 退一步　<kbd>F</kbd> 只看圖片　<kbd>Esc</kbd> 關閉</p>
       <p id="keys-review" class="keys" hidden><kbd>1</kbd>–<kbd>9</kbd> 情緒　<kbd>W</kbd> 輸入作品　<kbd>←</kbd> <kbd>→</kbd> 切換　<kbd>T</kbd> 換聯想方式　<kbd>Backspace</kbd> 退一步　<kbd>F</kbd> 只看圖片　<kbd>Esc</kbd> 關閉</p>
     </div>
     <div id="rv-bar" class="v-actions" hidden>
@@ -147,7 +147,7 @@ const chevron = { prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7' };
   #lb-fail { position: absolute; bottom: 16px; padding: 8px 14px; border-radius: var(--radius); background: #0b0b0ee6; font-size: 14px; } #lb-fail button { min-height: 32px; border: 0; background: none; color: var(--joy); font-weight: 600; }
 
   /* review form */
-  .rv-line { display: flex; justify-content: space-between; font-size: 14px; } #rv-status { color: var(--joy); font-weight: 600; } #rv-status.done { color: var(--good); } #rv-save { color: var(--dim); } #rv-save.bad { color: var(--bad); } #rv-save button { padding: 0 0 0 6px; border: 0; background: none; color: var(--joy); font-weight: 600; }
+  .rv-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-size: 14px; } #rv-status { color: var(--joy); font-weight: 600; } #rv-status.done { color: var(--good); } #rv-save { color: var(--dim); } #rv-save.bad { color: var(--bad); } #rv-save button { padding: 0 0 0 6px; border: 0; background: none; color: var(--joy); font-weight: 600; }
   #rv-note { margin-top: 4px; color: var(--dim); font-size: 14px; }
   #lb-review h3 { margin: 18px 0 8px; } .rv-head { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 2px; } #lb-review .rv-head h3 { margin: 0; } #rv-clear { padding: 4px 8px; font-size: 13px; }
   #rv-emo { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }

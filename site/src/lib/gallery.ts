@@ -127,7 +127,14 @@ const filtering = () => !!(q.value.trim() || workSel.value || filter.emotion || 
 
 function apply() {
   let n = 0;
-  for (const c of cards) { const ok = passes(c.it); c.a.hidden = !ok; if (ok) n++; }
+  const term = q.value.trim().toLowerCase();
+  for (const c of cards) {
+    const ok = passes(c.it); c.a.hidden = !ok; if (!ok) continue;
+    n++;
+    // Found by the name of its work: say so, or the match looks like a mistake.
+    const by = term && !c.it.caption.toLowerCase().includes(term) && c.it.works.map((w) => workTitle.get(w) ?? w).find((w) => w.toLowerCase().includes(term));
+    c.cap.querySelector('span')!.textContent = by ? `${by}：${c.it.caption}` : c.it.caption;
+  }
   drawFilters();
   $('count').textContent = filtering() ? `${n} / ${items.length} 張` : `${items.length} 張`;
   $('clear').hidden = !filtering();
@@ -268,7 +275,7 @@ function show(it: Item) {
   if (inModes) $('lb-tabs').querySelector<HTMLElement>('[aria-pressed=true]')?.focus();
   $('lb-sim').replaceChildren(...currentList.map((r, i) => {
     const b = el('button', { type: 'button', title: r.caption, 'aria-label': `聯想到：${r.caption}`, onclick: () => leaveNewWork() && go(r, 'assoc') }, el('img', { alt: '', src: `/thumbs/${r.id}.avif` }));
-    if (i < 8 && !reviewOn) b.append(el('kbd', { textContent: String(i + 1) }));
+    if (i < 9 && !reviewOn) b.append(el('kbd', { textContent: String(i + 1) }));
     return b;
   }));
 
@@ -322,7 +329,7 @@ document.addEventListener('keydown', (ev) => {
   if (reviewOn && reviewKey(ev)) { ev.preventDefault(); return; }
   if (ev.key === 'ArrowLeft') step(-1);
   else if (ev.key === 'ArrowRight') step(1);
-  else if (!reviewOn && /^[1-8]$/.test(ev.key)) { const r = currentList[Number(ev.key) - 1]; if (r) go(r, 'assoc'); }
+  else if (!reviewOn && /^[1-9]$/.test(ev.key)) { const r = currentList[Number(ev.key) - 1]; if (r) go(r, 'assoc'); }
   else if (ev.key.toLowerCase() === 't') cycleMode();
   else if (ev.key === 'Backspace') back();
   else return;
@@ -382,10 +389,10 @@ function refresh(it: Item) {
   if (current === it && box.open) show(it);
 }
 let failed: { it: Item; want: Snap } | null = null;
-function drawSaving(about: Item, done = false) {
+function drawSaving(about: Item, done = false, why = '') {
   const line = $('rv-save'), here = about === current;
   line.className = failed ? 'bad' : '';
-  line.replaceChildren(failed ? '沒有存成 ' : `${here ? '' : '上一張'}${done ? '已儲存' : '儲存中…'} `);
+  line.replaceChildren(failed ? `沒有存成${why && `，${why}`} ` : `${here ? '' : '上一張'}${done ? '已儲存' : '儲存中…'} `);
   if (failed) line.append(el('button', { type: 'button', textContent: '再試一次', onclick: retrySave }));
   else if (!here && done) line.append(el('button', { type: 'button', textContent: '回上一張', onclick: () => leaveNewWork() && go(about, 'step') }));
 }
@@ -407,8 +414,8 @@ function touch(it: Item, reviewed = true) {
       Object.assign(it, snap({ ...it, ...saved.get(it.id)! }));
       failed = { it, want };
       refresh(it);
-      drawSaving(it);
-      toast(`「${it.caption}」沒有存成，已還原。${explain(e)}`, { tone: 'bad', ms: 12000, action: { label: '再試一次', run: retrySave } });
+      drawSaving(it, false, explain(e));
+      if (current !== it || !box.open) toast(`「${it.caption}」沒有存成，已還原。${explain(e)}`, { tone: 'bad', ms: 12000, action: { label: '再試一次', run: retrySave } });
     });
 }
 /** For edits that throw something away: do it, and offer to take it back. */

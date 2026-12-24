@@ -51,11 +51,10 @@ function details(p: Picture) {
   return line;
 }
 
-function match(near: Near, text = '和收藏裡這張') {
-  const similarity = near.distance <= 3 ? '幾乎一樣' : '很像';
+function match(near: Near, text = `和收藏裡這張${near.distance <= 3 ? '幾乎一樣' : '很像'}`) {
   return el('div', { className: 'match' },
     el('img', { src: `/thumbs/${encodeURIComponent(near.id)}.avif`, alt: '收藏中最相似的圖片' }),
-    el('a', { href: collection(near.id), title: `差異 ${near.distance}/64` }, text + similarity));
+    el('a', { href: collection(near.id), title: `差異 ${near.distance}/64` }, text));
 }
 
 function skeletons(n = 12) {
@@ -93,7 +92,7 @@ function pinColumns(list: HTMLElement) {
 const visit = { added: new Set<string>(), rejected: new Set<string>(), skipped: new Set<string>() };
 function count() {
   const parts = [visit.added.size && `加入 ${visit.added.size} 張`, visit.rejected.size && `不要 ${visit.rejected.size} 張`,
-    visit.skipped.size && `滑過移走 ${visit.skipped.size} 張`].filter(Boolean);
+    visit.skipped.size && `滑過不要 ${visit.skipped.size} 張`].filter(Boolean);
   $('visit').hidden = !parts.length;
   $('visit').textContent = parts.length ? '這次' + parts.join(' · ') : '';
 }
@@ -102,13 +101,12 @@ type Decision = 'accept' | 'reject' | 'restore';
 type Card = {
   c: Candidate; view: Tab; query?: Query; node: HTMLElement; note: HTMLElement;
   yes: HTMLButtonElement; no?: HTMLButtonElement; previewOnly: boolean; imported?: string; undoable?: boolean;
-  settled?: Outcome; adding?: boolean; near?: Near; force: boolean; failure?: { action: Decision; message: string };
+  settled?: Outcome; adding?: boolean; near?: Near; force: boolean; failure?: { action: Decision; message: string; gone?: boolean };
 };
 // A decided card stays where it is, dimmed, with its own way back. Nothing moves, so the next picture is where the eye left it.
 type Outcome = 'skipped' | 'rejected' | 'accepted' | 'restored';
-const OUTCOME: Record<Outcome, { said: string; undo: string }> = {
-  skipped: { said: '滑過，移走了', undo: '救回來' }, rejected: { said: '不要了', undo: '復原' },
-  accepted: { said: '已加入', undo: '復原' }, restored: { said: '已救回', undo: '復原' },
+const OUTCOME: Record<Outcome, string> = {
+  skipped: '滑過，不要了', rejected: '不要了', accepted: '已加入', restored: '已復原',
 };
 const cards = new Map<string, Card>();
 const rejected = new Map<string, Card>();
@@ -187,9 +185,10 @@ function makeCard(data: { view: 'feed' | 'rejected'; item: Candidate } | { view:
 function renderDecision(card: Card) {
   const { c, near, failure, view, imported, previewOnly } = card;
   const pending = busy.has(c.id);
-  const preferNo = !!near && near.distance <= 3;
+  const same = !!near && near.distance <= 3;
+  const preferNo = same || !!failure?.gone;   // nothing left to fetch: trying again is not the likely next step
   card.node.classList.toggle('add-failed', failure?.action === 'accept');
-  const label = failure && failure.action !== 'reject' ? '再試一次' : view === 'rejected' ? '救回來'
+  const label = failure && failure.action !== 'reject' ? '再試一次' : view === 'rejected' ? '復原'
     : imported ? '已加入' : card.force ? '仍然加入' : '加入';
   function controls(yes: HTMLButtonElement, no: HTMLButtonElement | undefined, note: HTMLElement) {
     yes.disabled = pending || !!imported;
@@ -210,7 +209,7 @@ function renderDecision(card: Card) {
     }
     else if (near) {
       if (note === card.note) note.append(match(near));
-      else note.append(el('h3', {}, preferNo ? '收藏裡已經有這張' : '收藏裡有一張很像的'), match(near, '和目前這張'));
+      else note.append(el('h3', {}, same ? '收藏裡有幾乎一樣的圖' : '收藏裡有一張很像的'), match(near, '在畫廊查看'));
     }
     if (failure && !pending) {
       const error = el('div', { className: 'row error' }, failure.message);
@@ -578,16 +577,21 @@ function queueSweep() {
     const n = lookedAt().length, gone = moved().length;
     sweepBar.hidden = n < 2 && !gone;
     sweep.hidden = n < 2;
-    sweep.textContent = `不要看過的 ${n} 張`;
+    sweep.textContent = `看過的 ${n} 張都不要`;
     $('moved').hidden = !gone;
-    $('sweep-count').textContent = `已移走 ${gone} 張`;
+    $('sweep-count').textContent = `不要了 ${gone} 張`;
   });
 }
 addEventListener('scroll', queueSweep, { passive: true });
 addEventListener('resize', queueSweep);
 sweep.onclick = () => {
   const list = lookedAt();
-  if (active() && list.length >= 2) rejectBatch(list, false);
+  if (!active() || list.length < 2) return;
+  // The decided cards stay, so go on to the next picture instead of leaving a screen full of them.
+  rejectBatch(list, false).then(() => {
+    const next = live()[0]?.node;
+    if (next && active() && next.getBoundingClientRect().bottom > innerHeight * 0.6) next.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
 };
 $('undo-moved').onclick = () => restore(moved());
 
@@ -662,7 +666,7 @@ function updateRejected() {
   if (rejectedGrid.childElementCount) rejectedStatus.replaceChildren();
   else if (rejectedDone) rejectedStatus.replaceChildren(rejectedHow || select('r-work').value
     ? stateBlock({ title: '沒有符合條件的圖片', actions: [{ label: '清除條件', primary: true, run: () => { rejectedHow = ''; select('r-work').value = ''; resetRejected(); } }] })
-    : stateBlock({ title: '沒有不要的圖片', text: '標成「不要」或滑過移走的圖，都能在這裡救回來。', actions: [{ label: '回到推薦', run: () => tab('feed') }] }));
+    : stateBlock({ title: '沒有不要的圖片', text: '標成「不要」或滑過移走的圖，都能在這裡復原。', actions: [{ label: '回到推薦', run: () => tab('feed') }] }));
   if ($('rejected-sentinel').getBoundingClientRect().top < innerHeight + 400) moreRejected();
 }
 new IntersectionObserver(([entry]) => { if (entry.isIntersecting) moreRejected(); }, { rootMargin: '600px' }).observe($('rejected-sentinel'));
@@ -676,11 +680,10 @@ function settle(card: Card, how: Outcome) {
   if (card.view === 'feed') card.yes.textContent = card.force ? '仍然加入' : '加入';
   card.node.classList.add('settled', how);
   for (const child of card.node.children) (child as HTMLElement).inert = true;
-  const { said, undo: label } = OUTCOME[how];
-  const bar = el('div', { className: 'outcome' }, el('span', { role: 'status' }, said));
+  const bar = el('div', { className: 'outcome' }, el('span', { role: 'status' }, OUTCOME[how]));
   if (how === 'accepted') bar.append(el('a', { href: collection(card.imported!) }, '在畫廊查看'));
   if (how !== 'accepted' || card.undoable) {
-    bar.append(el('button', { className: 'btn rescue', type: 'button', 'aria-label': `${label}「${card.c.work}」`, onclick: () => undo(card) }, label));
+    bar.append(el('button', { className: 'btn rescue', type: 'button', 'aria-label': `復原「${card.c.work}」`, onclick: () => undo(card) }, '復原'));
   }
   card.node.append(bar);
   if (focused && !viewer.open) (bar.querySelector('button, a') as HTMLElement).focus({ preventScroll: true });
@@ -736,11 +739,11 @@ async function restore(list: Card[]) {
       }
       pending.splice(0, chunk.length);
     }
-    if (viewer.open) toast('已救回');
+    if (viewer.open) toast('已復原');
   } catch (e) {
     for (const card of pending) {
       unlock(card.c);
-      if (!card.settled) { card.failure = { action: 'restore', message: `沒有救回：${explain(e)}` }; renderDecision(card); }
+      if (!card.settled) { card.failure = { action: 'restore', message: `沒有復原：${explain(e)}` }; renderDecision(card); }
     }
     if (!expired(e) && pending.some(card => card.settled)) toast(`沒有復原：${explain(e)}`, { tone: 'bad', action: { label: '再試一次', run: () => restore(pending) } });
   } finally { refreshLists(); }
@@ -853,11 +856,11 @@ async function decide(card: Card, action: 'accept' | 'reject') {
     if (current === card) {
       if (next) openViewer(next); else closeViewer();
       // The card with its own way back is behind the viewer, so here the message has to offer it.
-      toast(`「${c.work}」${OUTCOME[result ? 'accepted' : 'rejected'].said}`, { ms: 6000, action: card.undoable || !result ? { label: '復原', run: () => undo(card) } : undefined });
+      toast(`「${c.work}」${OUTCOME[result ? 'accepted' : 'rejected']}`, { ms: 6000, action: card.undoable || !result ? { label: '復原', run: () => undo(card) } : undefined });
     }
   } catch (e) {
     if (expired(e)) return;
-    card.failure = { action, message: `${action === 'accept' ? '沒有加入' : '沒有移走'}：${explain(e)}` };
+    card.failure = { action, gone: /HTTP (404|410)/.test((e as Error).message), message: `${action === 'accept' ? '沒有加入' : '沒有移走'}：${explain(e)}` };
   } finally {
     unlock(c);
     if (!card.settled) {
