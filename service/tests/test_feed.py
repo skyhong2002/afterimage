@@ -489,6 +489,49 @@ def test_rejected_pictures_can_be_listed_again_latest_first(owner, db):
     assert kept in {i["id"] for i in owner.get("/api/discover/feed").json()["items"]}
 
 
+def test_the_rejected_list_tells_scrolled_past_from_pressed_and_filters_by_work(owner, db):
+    a, b, c = cand(db, "Alpha", 5), cand(db, "Beta", 5), cand(db, "Beta", 6)
+    old = cand(db, "Alpha", 1, status="rejected")             # from before it was recorded who decided
+    owner.post("/api/discover/reject", json={"ids": [a, b], "auto": True})
+    owner.post(f"/api/discover/feed/{c}/reject")
+    get = lambda q="": owner.get("/api/discover/rejected" + q).json()
+    ids = lambda r: {i["id"] for i in r["items"]}
+    assert (ids(get()), get()["counts"]) == ({a, b, c, old}, {"all": 4, "auto": 2, "owner": 1})
+    assert (ids(get("?how=auto")), get("?how=auto")["total"]) == ({a, b}, 2)
+    assert ids(get("?how=owner&work=Beta")) == {c}
+    assert get()["works"] == [{"title": "Alpha", "count": 2}, {"title": "Beta", "count": 2}]
+    assert owner.get("/api/discover/rejected?how=other").status_code == 422
+
+
+def test_an_import_can_be_taken_back_until_it_is_edited(owner, web, db):
+    cid = cand(db, "Alpha", 5)
+    with db.tx() as c:
+        c.execute("UPDATE candidates SET full_url='https://w.wallhaven.cc/full/a.png' WHERE id=?", (cid,))
+    web.images["https://w.wallhaven.cc/full/a.png"] = encode(picture(77))
+    s = owner.app.state.settings
+    take = lambda: owner.post(f"/api/discover/feed/{cid}/accept", json={}).json()["id"]
+    img = take()
+    files = lambda: [f for d in (s.originals_dir, s.thumbs_dir, s.view_dir) for f in d.glob(f"{img}*")]
+    assert len(files()) == 3
+    assert owner.post("/api/discover/undo-import", json={"id": img}).json()["status"] == "undone"
+    assert files() == [] and candidates(db)[cid]["status"] == "new"
+    assert owner.post("/api/discover/undo-import", json={"id": img}).status_code == 404
+    take()
+    owner.patch(f"/api/images/{img}", json={"emotion": "joy"})
+    assert owner.post("/api/discover/undo-import", json={"id": img}).status_code == 409
+    assert len(files()) == 3, "a picture the owner has worked on is never deleted"
+
+
+def test_a_picture_from_the_original_collection_cannot_be_taken_back(owner, client, db):
+    add_image(client, "old1")
+    assert owner.post("/api/discover/undo-import", json={"id": "old1"}).status_code == 409
+    assert db.one("SELECT 1 FROM images WHERE id='old1'")
+
+
+def test_taking_back_an_import_needs_a_login(client):
+    assert client.post("/api/discover/undo-import", json={"id": "x"}).status_code == 401
+
+
 def test_the_rejected_list_needs_a_login(client):
     assert client.get("/api/discover/rejected").status_code == 401
 
@@ -535,7 +578,7 @@ def test_a_database_from_before_the_feed_gets_the_new_column_and_keeps_its_rows(
     con.execute("INSERT INTO candidates(id, source, full_url, work_query, work_kind, found_at) VALUES ('wallhaven:old','wallhaven','https://x','Old','game','2026-01-01')")
     con.commit(); con.close()
     db = Database(path)
-    assert "dhash" in {r["name"] for r in db.all("PRAGMA table_info(candidates)")}
+    assert {"dhash", "decided_by"} <= {r["name"] for r in db.all("PRAGMA table_info(candidates)")}
     assert db.one("SELECT id, dhash FROM candidates")["id"] == "wallhaven:old"
     Database(path).close()      # opening it again is harmless
     assert db.all("SELECT name FROM sqlite_master WHERE name='targets'")

@@ -15,6 +15,7 @@ import getpass
 import hashlib
 import hmac
 import json
+import math
 import os
 import sys
 import time
@@ -80,6 +81,11 @@ class LoginLimiter:
         while q and now - q[0] > FAIL_WINDOW:
             q.popleft()
         return len(q) >= MAX_FAILS
+
+    def wait(self, who: str, now: float | None = None) -> int:
+        """Seconds until this address may try again."""
+        q = self._fails[who]
+        return max(1, math.ceil(q[-MAX_FAILS] + FAIL_WINDOW - (now or time.time()))) if len(q) >= MAX_FAILS else 0
 
     def fail(self, who: str, now: float | None = None) -> None:
         self._fails[who].append(now or time.time())

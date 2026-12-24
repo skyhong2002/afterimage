@@ -21,11 +21,13 @@ import Shell from '../layouts/Shell.astro';
     <section id="view-feed" aria-labelledby="tab-feed">
       <div id="feed-tools">
         <div class="auto row">
-          <label class="check"><input id="f-autoskip" type="checkbox" role="switch" aria-describedby="skip-hint" checked />自動略過</label>
+          <label class="check"><input id="f-autoskip" type="checkbox" role="switch" aria-describedby="skip-hint" />滑過就不要</label>
           <button id="show-hint" type="button" class="btn quiet" aria-controls="skip-help" hidden>說明</button>
           <div id="skip-help" class="row">
-            <p id="skip-hint" class="dim">看過再往下滑走的圖會標成「不要」。快速滑過不算，隨時能救回來。</p>
-            <button id="hide-hint" type="button" class="btn quiet">知道了</button>
+            <p id="skip-hint">看過再往下滑走的圖，要自動標成「不要」嗎？快速滑過不算，移走的都能救回來。</p>
+            <button id="ask-yes" type="button" class="btn">好，滑過就不要</button>
+            <button id="ask-no" type="button" class="btn">不用，我自己按</button>
+            <button id="hide-hint" type="button" class="btn quiet" hidden>收起</button>
           </div>
           <div id="filter-summary" class="row">
             <button id="toggle-filters" class="btn" aria-expanded="false" aria-controls="filters">篩選</button>
@@ -53,8 +55,8 @@ import Shell from '../layouts/Shell.astro';
       <div id="feed-status"></div>
       <div id="sentinel"></div>
       <div id="sweep-bar" class="row" hidden>
-        <span id="sweep-count" class="dim"></span>
-        <button id="sweep" type="button" class="btn" aria-describedby="sweep-count">全部不要</button>
+        <p id="moved"><span id="sweep-count" role="status"></span> <button id="undo-moved" type="button" class="btn quiet">復原</button></p>
+        <button id="sweep" type="button" class="btn"></button>
       </div>
     </section>
 
@@ -93,6 +95,12 @@ import Shell from '../layouts/Shell.astro';
       </div>
     </section>
     <section id="view-rejected" aria-labelledby="tab-rejected" hidden>
+      <div id="rejected-tools" class="row" hidden>
+        <div id="r-how" class="segment" role="group" aria-label="怎麼移走的">
+          <button type="button" value="" aria-pressed="true">全部 <small></small></button><button type="button" value="auto" aria-pressed="false">滑過的 <small></small></button><button type="button" value="owner" aria-pressed="false">我按的 <small></small></button>
+        </div>
+        <select id="r-work" class="field" aria-label="作品"><option value="">所有作品</option></select>
+      </div>
       <div id="rejected-grid" class="pictures"></div>
       <div id="rejected-status"></div>
       <div id="rejected-sentinel"></div>
@@ -123,7 +131,7 @@ import Shell from '../layouts/Shell.astro';
         <h2 id="v-work"></h2>
         <div id="v-note" role="status"></div>
         <div id="v-meta"></div>
-        <p class="keys"><kbd>←</kbd> <kbd>→</kbd> 切換　<span id="v-key-a"><kbd>A</kbd> <span id="v-key-action"></span>　</span><span id="v-key-r"><kbd>R</kbd> 不要　</span><kbd>F</kbd> 只看圖片　<kbd>Esc</kbd> 關閉</p>
+        <p class="keys"><kbd>←</kbd> <kbd>→</kbd> 切換　<kbd>F</kbd> 只看圖片　<kbd>Esc</kbd> 關閉</p>
       </div>
       <div class="v-actions decisions">
         <button id="v-accept" class="btn primary" type="button">加入</button>
@@ -165,7 +173,7 @@ import Shell from '../layouts/Shell.astro';
   #f-autoskip:checked::before { margin-left: 17px; background: var(--bg); }
 
   /* Each grid item keeps its intrinsic height. The observer reserves space below it. */
-  .pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); column-gap: 16px; grid-auto-rows: 4px; align-items: start; }
+  .pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); column-gap: 16px; grid-auto-rows: 4px; grid-auto-flow: dense; align-items: start; }
   .card { grid-row-end: span 82; position: relative; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
   .picture { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); position: relative; width: 100%; aspect-ratio: 16/9; padding: 0; background: var(--bg); border: 0; border-radius: var(--radius) var(--radius) 0 0; overflow: hidden; }
   button.picture { cursor: zoom-in; }
@@ -177,6 +185,7 @@ import Shell from '../layouts/Shell.astro';
   .work, .details a, #v-info a, .out a, .note a, #toast a { display: inline-flex; align-items: center; min-height: 36px; max-width: 100%; }
   .work { display: block; min-height: 30px; padding: 0; background: none; border: none; text-align: left; font-weight: 600; }
   @media (hover: hover) { button.work:hover { text-decoration: underline; } }
+  .caption > .row { align-items: baseline; gap: 0 8px; }
   .coverage { margin-left: auto; font-size: 13px; color: var(--dim); }
   .details { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; color: var(--dim); }
   .details a { margin-left: auto; }
@@ -186,8 +195,10 @@ import Shell from '../layouts/Shell.astro';
   .decisions.prefer-no { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
   .prefer-no .reject { font-weight: 600; border-color: var(--bad); }
   .card .decisions { padding: 0 10px 8px; }
-  .card.skipped > :not(.rescue) { opacity: .32; }
-  .rescue { position: absolute; top: 45%; left: 50%; translate: -50% -50%; }
+  .card.settled > .picture { opacity: .28; } .card.settled > :is(.caption, .decisions) { opacity: .12; }
+  .outcome { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 8px; text-align: center; font-weight: 600; }
+  .outcome a { font-weight: 400; } .accepted .outcome span { color: var(--good); }
+  .looked .picture::after { content: '看過'; position: absolute; top: 7px; left: 7px; padding: 1px 8px; border-radius: 999px; background: #0b0b0ed9; font-size: 12px; line-height: 1.6; }
   .note:not(:empty), #v-note:not(:empty) { margin-top: 8px; }
   .match { display: flex; align-items: center; gap: 12px; padding-block: 6px; }
   .match img { width: 42%; height: 88px; object-fit: contain; background: var(--bg); border-radius: 4px; }
@@ -202,14 +213,17 @@ import Shell from '../layouts/Shell.astro';
   #sentinel, #rejected-sentinel { height: 1px; }
   #sweep-bar { font-size: 14px; gap: 16px; }
   /* a strip of its own along the bottom edge: floating, it covered the buttons of the card under it */
-  #view-feed > #sweep-bar { position: fixed; z-index: 5; inset: auto 0 var(--tabs); padding: 3px var(--gutter); justify-content: flex-end; border-top: 1px solid var(--line); background: #111116; }
-  body:has(#toast:not([hidden])) #sweep-bar { display: none; }
+  #view-feed > #sweep-bar { position: fixed; z-index: 5; inset: auto 0 var(--tabs); padding: 3px var(--gutter); border-top: 1px solid var(--line); background: #111116; }
+  #sweep { margin-left: auto; } .state #sweep { margin-inline: auto; } #moved { font-variant-numeric: tabular-nums; } #undo-moved { color: var(--joy); padding-inline: 8px; }
+  body:has(#sweep-bar:not([hidden])) > #toast { --toast-lift: calc(var(--tabs) + 52px); }
+  .chip small:empty { display: none; }
+  #content:has(#feed-status .state.bad) #progress { display: none; } /* the message below says it, with the same button */
+  #rejected-tools { margin-bottom: 12px; } #r-how small { color: var(--dim); font-variant-numeric: tabular-nums; } #r-work { flex: 0 1 16em; min-width: 8em; }
   #toast { flex-wrap: wrap; overflow-wrap: anywhere; }
   #toast a { text-underline-offset: 3px; }
 
-  #viewer { --toast-lift: calc(66px + env(safe-area-inset-bottom)); }
   #v-load { position: absolute; bottom: 12px; max-width: 85%; padding: 6px 12px; background: #0b0b0edd; border-radius: var(--radius); }
-  #v-work, #results h2 { font-size: 1.15rem; font-weight: 600; }
+  #results h2 { font-size: 1.15rem; font-weight: 600; }
   #v-meta { margin: 10px 0 20px; color: var(--dim); }
   #v-meta > * { margin-bottom: 6px; }
   #v-meta a { color: var(--fg); }
@@ -235,7 +249,7 @@ import Shell from '../layouts/Shell.astro';
   .state .out { justify-content: center; }
 
   @media (pointer: coarse) {
-    .check, .work, .details a, #v-info a, .out a, .note a, #toast :is(a, button) { min-height: 44px; }
+    .check, .work, .details a, #v-info a, .out a, .note a, .outcome a, #toast :is(a, button) { min-height: 44px; }
   }
   @media (max-width: 1120px) {
     #progress { width: 100%; }
@@ -253,9 +267,19 @@ import Shell from '../layouts/Shell.astro';
     .discover-head .segment button { padding-inline: 9px; }
     #visit { width: 100%; }
     #skip-help { order: 1; flex-basis: 100%; }
+    #skip-help:has(#ask-yes:not([hidden])) #skip-hint { flex-basis: 100%; } #ask-yes:not([hidden]), #ask-no:not([hidden]) { flex: 1; }
     #filter-summary:has(.chip:not([hidden]), #clear-filters:not([hidden])) { flex-basis: 100%; }
     #view-feed > #sweep-bar { justify-content: space-between; }
-    .portrait img { width: min(100%, 42dvh); }
+    /* two columns: about four pictures to compare on a screen; source and popularity wait in the viewer */
+    .pictures { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 10px; }
+    .picture.portrait { aspect-ratio: var(--ar); } .portrait img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
+    .caption { padding: 2px 8px 4px; } .card .details .extra { display: none; } .coverage { margin-left: 0; }
+    .card .work { width: 100%; font-size: 14px; line-height: 1.35; padding-block: 8px 2px; }
+    .card .decisions { padding: 0 8px 8px; gap: 6px; grid-template-columns: 1fr 1fr; } .card .decisions.single { grid-template-columns: 1fr; }
+    #content .card .btn { padding: 4px; font-size: 14px; }
+    .match { flex-direction: column; align-items: stretch; gap: 2px; } .match img { width: 100%; }
+    .placeholders figure { padding-bottom: 84px; }
+    #rejected-tools > * { flex: 1 1 100%; } #r-how button { flex: 1; padding-inline: 4px; }
     .query { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
     #title { grid-column: 1/-1; }
     #search-options summary { display: list-item; cursor: pointer; padding: 10px 0; min-height: 44px; color: var(--dim); }
@@ -265,7 +289,7 @@ import Shell from '../layouts/Shell.astro';
     #v-img { height: 100%; max-height: none; }
     #v-info { flex: none; padding-bottom: 8px; }
     #v-meta { margin-bottom: 0; }
-    #v-note .match { display: flex; }
+    #v-note .match { display: flex; flex-direction: row; align-items: center; gap: 12px; }
     #v-note .match img { width: 42%; height: 88px; }
   }
 </style>

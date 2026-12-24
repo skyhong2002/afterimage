@@ -462,13 +462,25 @@ def _card(r: dict, device: str, cover: int) -> dict[str, Any]:
     }
 
 
-def rejected(db: Database, *, limit: int = 36, offset: int = 0) -> dict[str, Any]:
-    """What the owner (or auto-skip) turned down, latest first, so a mistake can be found again after the page was closed."""
+def rejected(db: Database, *, limit: int = 36, offset: int = 0, how: str | None = None, work: str | None = None) -> dict[str, Any]:
+    """What was turned down, latest first, so a mistake can be found again after the page was closed.
+
+    how: "auto" (looked at and scrolled past) or "owner" (pressed the button). Rejections from before this was
+    recorded are in neither, only in the full list."""
     owned = coverage(db)
+    where, args = ["status='rejected'"], []
+    if work:
+        where.append("work_query=?"); args.append(work)
+    n = db.one(f"SELECT COUNT(*) n, COALESCE(SUM(decided_by='auto'),0) auto, COALESCE(SUM(decided_by='owner'),0) owner"
+               f" FROM candidates WHERE {' AND '.join(where)}", args)
+    if how:
+        where.append("decided_by=?"); args.append(how)
     rows = [dict(r) for r in db.all(
-        "SELECT * FROM candidates WHERE status='rejected' ORDER BY decided_at DESC, id LIMIT ? OFFSET ?", (limit, offset))]
+        f"SELECT * FROM candidates WHERE {' AND '.join(where)} ORDER BY decided_at DESC, id LIMIT ? OFFSET ?", [*args, limit, offset])]
+    works = db.all("SELECT work_query AS title, COUNT(*) n FROM candidates WHERE status='rejected' GROUP BY work_query ORDER BY n DESC, title")
     return {
-        "total": db.one("SELECT COUNT(*) n FROM candidates WHERE status='rejected'")["n"], "offset": offset,
+        "total": n[how] if how else n["n"], "offset": offset, "counts": {"all": n["n"], "auto": n["auto"], "owner": n["owner"]},
+        "works": [{"title": w["title"], "count": w["n"]} for w in works],
         "items": [_card(r, "desktop" if (r["width"] or 1) >= (r["height"] or 0) else "phone",
-                        sum(n for title, n in owned if phrase_match(title, r["work_query"]))) for r in rows],
+                        sum(k for title, k in owned if phrase_match(title, r["work_query"]))) for r in rows],
     }

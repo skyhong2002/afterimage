@@ -44,6 +44,19 @@ import Shell from '../layouts/Shell.astro';
     pw.focus();
   }
 
+  // Too many tries: the button counts down instead of inviting another one that cannot work.
+  function wait(seconds: number) {
+    const until = Date.now() + seconds * 1000;
+    fail('試太多次了，要等一下才能再登入。密碼還留著。', false);
+    const tick = () => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      go.disabled = left > 0;
+      go.textContent = left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} 後可以再登入` : '登入';
+      if (left > 0) setTimeout(tick, 1000); else msg.textContent = '';
+    };
+    tick();
+  }
+
   $('form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (go.disabled) return;
@@ -53,7 +66,7 @@ import Shell from '../layouts/Shell.astro';
       const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw.value }) });
       if (r.ok) { location.assign(next); return; }
       if (r.status === 401) fail('密碼不正確，再試一次。', true);
-      else if (r.status === 429) fail('試太多次了，請等 15 分鐘再登入。', false);
+      else if (r.status === 429) { wait(Number(r.headers.get('retry-after')) || 900); return; }
       else fail(`伺服器暫時出了問題（${r.status}），密碼還留著，稍後再按一次。`, false);
     } catch { fail('連不上伺服器。密碼還留著，網路恢復後再按一次。', false); }
     go.disabled = false; go.textContent = '登入';

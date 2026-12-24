@@ -74,7 +74,9 @@ def test_editing_and_discovery_require_login(client):
 def test_login_rejects_a_wrong_password_and_rate_limits(client):
     for _ in range(auth.MAX_FAILS):
         assert client.post("/api/login", json={"password": "nope"}).status_code == 401
-    assert client.post("/api/login", json={"password": PASSWORD}).status_code == 429, "even the right password waits"
+    r = client.post("/api/login", json={"password": PASSWORD})
+    assert r.status_code == 429, "even the right password waits"
+    assert auth.FAIL_WINDOW - 60 < int(r.headers["retry-after"]) <= auth.FAIL_WINDOW
 
 
 def test_login_sets_a_strict_httponly_cookie_and_logout_clears_it(client):

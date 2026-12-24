@@ -230,6 +230,25 @@ async def import_image(st: State, *, url: str, source: str, source_url: str | No
         artist=artist, work_id=work_id, caption=caption, force=force)
 
 
+def undo_import(st: State, image_id: str) -> dict[str, Any]:
+    """Take back a picture that was just imported: the row, its files, and the candidate goes back to undecided.
+
+    Only while nobody has reviewed or edited it, so this can never delete a picture the owner has worked on
+    or one that was in the collection before."""
+    with _INGEST_LOCK:
+        row = st.db.one("SELECT * FROM images WHERE id=?", (image_id,))
+        if not row:
+            raise ImportError_("no such image")
+        if row["origin"] != "imported" or row["reviewed"] or st.db.one("SELECT 1 FROM edits WHERE image_id=?", (image_id,)):
+            raise ImportError_("this picture has been reviewed or edited and cannot be taken back")
+        with st.db.tx() as c:
+            c.execute("DELETE FROM images WHERE id=?", (image_id,))
+            c.execute("UPDATE candidates SET status='new', decided_at=NULL, decided_by=NULL WHERE id=? AND status='accepted'", (row["source_ref"],))
+        for f in (st.settings.originals_dir / row["original"], st.settings.thumbs_dir / f"{image_id}.avif", st.settings.view_dir / f"{image_id}.avif"):
+            f.unlink(missing_ok=True)
+    return {"status": "undone", "id": image_id}
+
+
 # ---- gaps and batch discovery ---------------------------------------------------
 
 async def gaps(st: State, days: int = 60, limit: int = 100) -> dict[str, Any]:

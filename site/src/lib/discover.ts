@@ -26,6 +26,7 @@ function picture(p: Picture, title: string, open: () => void) {
   const frame = el('button', { type: 'button', onclick: open, 'aria-label': `放大查看「${title}」`, 'aria-haspopup': 'dialog' });
   frame.className = 'picture';
   if (p.width && p.height) {
+    frame.style.setProperty('--ar', String(Math.max(0.5, p.width / p.height)));
     if (p.height > p.width) frame.classList.add('portrait');
     else frame.style.aspectRatio = String(Math.max(4 / 3, Math.min(2.4, p.width / p.height)));
   }
@@ -45,8 +46,8 @@ function picture(p: Picture, title: string, open: () => void) {
 
 function details(p: Picture) {
   const size = p.width && p.height ? `${p.width} × ${p.height}` : p.source === 'steam' ? '官方原圖' : '尺寸未知';
-  const line = el('div', { className: 'details' }, el('span', {}, source(p)), el('span', {}, size));
-  if (p.favorites != null) line.append(el('span', {}, `人氣 ${p.favorites.toLocaleString()}`));
+  const line = el('div', { className: 'details' }, el('span', { className: 'extra' }, source(p)), el('span', {}, size));
+  if (p.favorites != null) line.append(el('span', { className: 'extra' }, `人氣 ${p.favorites.toLocaleString()}`));
   return line;
 }
 
@@ -69,40 +70,50 @@ const masonry = new ResizeObserver(entries => {
     const height = borderBoxSize[0]?.blockSize;
     if (height) (target as HTMLElement).style.gridRowEnd = `span ${Math.ceil((height + 12) / 4)}`;
   }
+  for (const list of new Set(entries.map(({ target }) => target.parentElement))) if (list?.offsetParent) pinColumns(list);
   queueSweep();
 });
+/** A card gets the shortest column once and keeps it. A note that makes one card taller then only pushes the cards below it
+    in the same column, instead of dealing every later card out again. */
+function pinColumns(list: HTMLElement) {
+  const n = getComputedStyle(list).gridTemplateColumns.split(' ').length;
+  const items = [...list.children] as HTMLElement[];
+  if (list.dataset.columns !== String(n)) {
+    list.dataset.columns = String(n);
+    for (const item of items) item.style.gridColumnStart = '';
+  }
+  const heights = Array<number>(n).fill(0);
+  for (const item of items) {
+    const at = item.style.gridColumnStart ? Number(item.style.gridColumnStart) - 1 : heights.indexOf(Math.min(...heights));
+    item.style.gridColumnStart = String(at + 1);
+    heights[at] += item.offsetHeight + 12;
+  }
+}
 
-const visit = { added: 0, rejected: new Set<string>(), skipped: new Set<string>() };
+const visit = { added: new Set<string>(), rejected: new Set<string>(), skipped: new Set<string>() };
 function count() {
-  const parts = [visit.added && `加入 ${visit.added} 張`, visit.rejected.size && `不要 ${visit.rejected.size} 張`,
-    visit.skipped.size && `略過 ${visit.skipped.size} 張`].filter(Boolean);
+  const parts = [visit.added.size && `加入 ${visit.added.size} 張`, visit.rejected.size && `不要 ${visit.rejected.size} 張`,
+    visit.skipped.size && `滑過移走 ${visit.skipped.size} 張`].filter(Boolean);
   $('visit').hidden = !parts.length;
   $('visit').textContent = parts.length ? '這次' + parts.join(' · ') : '';
-}
-function confirmImport(result: Exclude<ImportResult, { status: 'duplicate' }>) {
-  if (result.status === 'imported') visit.added++;
-  count();
-  toast('已加入', { tone: 'ok', ms: 6500 });
-  $('toast').append(el('a', { href: collection(result.id) }, '在畫廊查看'));
 }
 
 type Decision = 'accept' | 'reject' | 'restore';
 type Card = {
   c: Candidate; view: Tab; query?: Query; node: HTMLElement; note: HTMLElement;
-  yes: HTMLButtonElement; no?: HTMLButtonElement; previewOnly: boolean; imported?: string;
-  skipped: boolean; near?: Near; force: boolean; failure?: { action: Decision; message: string };
+  yes: HTMLButtonElement; no?: HTMLButtonElement; previewOnly: boolean; imported?: string; undoable?: boolean;
+  settled?: Outcome; adding?: boolean; near?: Near; force: boolean; failure?: { action: Decision; message: string };
 };
-// A comment reserves the exact position for undo without retaining a detached card.
-type List = Map<string, Card | Comment>;
-const cards: List = new Map();
-const rejected: List = new Map();
+// A decided card stays where it is, dimmed, with its own way back. Nothing moves, so the next picture is where the eye left it.
+type Outcome = 'skipped' | 'rejected' | 'accepted' | 'restored';
+const OUTCOME: Record<Outcome, { said: string; undo: string }> = {
+  skipped: { said: '滑過，移走了', undo: '救回來' }, rejected: { said: '不要了', undo: '復原' },
+  accepted: { said: '已加入', undo: '復原' }, restored: { said: '已救回', undo: '復原' },
+};
+const cards = new Map<string, Card>();
+const rejected = new Map<string, Card>();
 const searchCards = new Map<string, Card[]>();
-const isCard = (entry?: Card | Comment): entry is Card => !!entry && !(entry instanceof Comment);
-const live = (list = cards) => [...list.values()].filter((x): x is Card => isCard(x) && !x.skipped);
-const feedCard = (id: string) => {
-  const entry = cards.get(id);
-  return isCard(entry) ? entry : undefined;
-};
+const live = (list = cards) => [...list.values()].filter(card => !card.settled);
 const tmdbRule = 'TMDB 條款僅允許預覽與連結，無法存入收藏。';
 const busy = new Set<string>();
 const grid = $('grid');
@@ -165,7 +176,7 @@ function makeCard(data: { view: 'feed' | 'rejected'; item: Candidate } | { view:
   if (no) actions.append(no);
   const node = el('figure', { className: it ? 'card scard' : 'card', 'data-id': c.id },
     picture(c, c.work, () => openViewer(card)), caption, actions);
-  const card: Card = { c, node, note, yes, no, view, previewOnly, skipped: false,
+  const card: Card = { c, node, note, yes, no, view, previewOnly,
     query: data.view === 'search' ? data.query : undefined, imported: it?.imported ?? undefined,
     near: it?.have ?? it?.similar ?? undefined, force: !!it?.have };
   renderDecision(card);
@@ -182,7 +193,7 @@ function renderDecision(card: Card) {
     : imported ? '已加入' : card.force ? '仍然加入' : '加入';
   function controls(yes: HTMLButtonElement, no: HTMLButtonElement | undefined, note: HTMLElement) {
     yes.disabled = pending || !!imported;
-    yes.textContent = label;
+    yes.textContent = pending && card.adding ? '加入中…' : label;
     yes.classList.toggle('primary', !imported && !preferNo && !(view === 'search' && card.force));
     yes.setAttribute('aria-label', `${label}「${c.work}」`);
     if (no) {
@@ -193,13 +204,15 @@ function renderDecision(card: Card) {
       no.parentElement!.classList.toggle('prefer-no', view === 'feed' && preferNo);
     }
     note.replaceChildren();
-    if (imported) note.append(el('a', { href: collection(imported) }, '在畫廊查看'));
+    if (imported) {
+      note.append(el('a', { href: collection(imported) }, '在畫廊查看'));
+      if (card.undoable) note.append(el('button', { type: 'button', className: 'btn quiet', 'aria-label': `復原「${c.work}」`, onclick: () => undo(card) }, '復原'));
+    }
     else if (near) {
       if (note === card.note) note.append(match(near));
-      else note.append(el('h3', {}, '收藏裡已經有這張'), match(near, '和目前這張'));
+      else note.append(el('h3', {}, preferNo ? '收藏裡已經有這張' : '收藏裡有一張很像的'), match(near, '和目前這張'));
     }
-    if (pending) note.append('處理中…');
-    else if (failure) {
+    if (failure && !pending) {
       const error = el('div', { className: 'row error' }, failure.message);
       if (failure.action === 'accept') error.append(outside(c.source_url, '查看來源 ↗'));
       note.append(error);
@@ -208,14 +221,13 @@ function renderDecision(card: Card) {
   controls(card.yes, card.no, card.note);
   if (current !== card) return;
   controls(button('v-accept'), button('v-reject'), $('v-note'));
+  if (!imported) button('v-accept').append(' ', el('kbd', {}, 'A'));
+  button('v-reject').append(' ', el('kbd', {}, 'R'));
   viewer.classList.toggle('add-failed', failure?.action === 'accept');
   button('v-accept').hidden = previewOnly;
   button('v-accept').parentElement!.classList.toggle('single', view !== 'feed');
   $('v-external').hidden = !previewOnly;
   if (previewOnly) $<HTMLAnchorElement>('v-external').href = c.source_url;
-  $('v-key-a').hidden = previewOnly || !!imported;
-  $('v-key-action').textContent = label;
-  $('v-key-r').hidden = view !== 'feed';
 }
 
 // A new search or tab can display the same source ID while a decision is in flight.
@@ -224,10 +236,15 @@ function unlock(c: Candidate) {
   const result = searchCards.get(c.source)?.find(card => card.c.id === c.id);
   if (result) renderDecision(result);
   const other = rejected.get(c.id);
-  if (isCard(other) && other.yes.disabled) renderDecision(other);
+  if (other?.yes.disabled && !other.settled) renderDecision(other);
+  const shown = cards.get(c.id);
+  if (shown?.yes.disabled && !shown.settled) renderDecision(shown);
 }
 
-async function more(): Promise<void> {
+let feedTotal = 0, run: Promise<void> | undefined;
+/** Loads the next page. Callers share a run that is already on its way. */
+const more = () => (run ??= loadPage().finally(() => { run = undefined; }));
+async function loadPage(): Promise<void> {
   if (loading || exhausted || feedError || $('view-feed').hidden) return;
   const version = generation;
   const offset = live().length; // Decided candidates no longer occupy an offset on the server.
@@ -242,7 +259,7 @@ async function more(): Promise<void> {
     $('feed-status').append(skeletons());
   }
   try {
-    const getPage = () => api<{ items: Candidate[]; by_kind: Record<string, number> }>(`/api/discover/feed?${params}`);
+    const getPage = () => api<{ total: number; items: Candidate[]; by_kind: Record<string, number> }>(`/api/discover/feed?${params}`);
     const page = await getPage();
     // A newly scanned work can rank first, pushing an already visible card
     // onto the last page. Check the head once without reordering the grid.
@@ -253,8 +270,9 @@ async function more(): Promise<void> {
     }
     if (version !== generation) return;
     loading = false;
-    if (offset !== live().length) return void more();
+    if (offset !== live().length) return loadPage();
     byKind = page.by_kind;
+    feedTotal = page.total;
     drawKinds();
     let added = 0;
     for (const c of items) {
@@ -284,13 +302,13 @@ function feedState() {
     actions: [{ label: '再試一次', primary: true, run: () => { feedError = ''; more(); } }, search] });
   if (cards.size) {
     const n = live().length;
-    const title = filters().size ? `符合條件的 ${n} 張都在上面` : `目前的 ${n} 張都看完了`;
-    return stateBlock({ title: n ? title : '這批都看完了', actions: [filters().size ? clear : scan, search] });
+    const title = filters().size ? `符合條件的就這 ${n} 張` : `目前就這 ${n} 張`;
+    return stateBlock({ title: n ? title : '這批都決定好了', actions: [filters().size ? clear : scan, search] });
   }
   if (filters().size) return stateBlock({ title: '沒有符合條件的圖片', actions: [clear, search] });
   if (progress && !progress.works_total && (progress.last_refresh || !progress.running || progress.error)) {
     if (progress.error) return stateBlock({ title: '讀不到你的作品清單', tone: 'bad',
-      text: 'Infovore 暫時連不上。已經找到的圖不受影響，可以稍後重新掃描，或直接搜尋作品。', actions: [scan, search] });
+      text: 'Infovore 暫時連不上。已經找到的圖不受影響，可以稍後重新掃描，或直接搜尋作品。', actions: [{ ...scan, primary: true }, search] });
     return stateBlock({ title: '作品清單還是空的', text: '清單裡有作品後，這裡就會推薦相關桌布。', actions: [scan, search] });
   }
   if (scanning()) return stateBlock({ title: '正在找桌布', text: '掃描到的圖片會自動出現在這裡。', actions: [search] });
@@ -312,7 +330,7 @@ function updateFeed() {
     return;
   }
   status.replaceChildren();
-  if (live().length < 12 || $('sentinel').getBoundingClientRect().top < innerHeight + 400) more();
+  if (live().length < 12 || $('sentinel').getBoundingClientRect().top < innerHeight + 400) setTimeout(more);
 }
 
 function reload() {
@@ -331,6 +349,7 @@ function reload() {
   syncFilters();
   writeAddress();
   scrollTo({ top: 0 });
+  run = undefined;   // the page on its way belongs to the old filters and drops itself
   more();
 }
 
@@ -373,7 +392,9 @@ function drawKinds() {
 // Progress includes candidates excluded by the feed. Only the feed can supply chip counts.
 function adjustProgress(c: Candidate, delta: 1 | -1) {
   if (progress) progress.candidates = Math.max(0, progress.candidates + delta);
-  if (byKind && cards.has(c.id)) byKind[c.kind] = Math.max(0, (byKind[c.kind] ?? 0) + delta);
+  if (!cards.has(c.id)) return;
+  feedTotal = Math.max(0, feedTotal + delta);
+  if (byKind) byKind[c.kind] = Math.max(0, (byKind[c.kind] ?? 0) + delta);
 }
 
 function readFilters() {
@@ -394,18 +415,25 @@ function writeAddress() {
   history.replaceState(null, '', location.pathname + (params ? '?' + params : '') + hash);
 }
 
+// Whether scrolling past means "not wanted" is the owner's choice, asked once. Until it is answered nothing is moved.
 const autoskip = input('f-autoskip');
-autoskip.checked = remember.get('autoskip') !== '0';
-autoskip.onchange = () => {
-  remember.set('autoskip', autoskip.checked ? '1' : '0');
-  if (!autoskip.checked) passed.clear();
-};
-function hint(show: boolean) {
+const skipAnswer = remember.get('autoskip');
+autoskip.checked = skipAnswer === '1';
+function answer(on: boolean) {
+  autoskip.checked = on;
+  remember.set('autoskip', on ? '1' : '0');
+  if (!on) passed.clear();
+}
+function hint(show: boolean, asking = false) {
   $('skip-help').hidden = !show;
+  $('ask-yes').hidden = $('ask-no').hidden = !asking;
+  $('hide-hint').hidden = asking;
   $('show-hint').hidden = show;
 }
-hint(remember.get('autoskip-hint') !== '0');
-$('hide-hint').onclick = () => { remember.set('autoskip-hint', '0'); hint(false); $('show-hint').focus(); };
+hint(!skipAnswer, true);
+autoskip.onchange = () => { answer(autoskip.checked); hint(false); };
+for (const [id, on] of [['ask-yes', true], ['ask-no', false]] as const) $(id).onclick = () => { answer(on); hint(false); autoskip.focus(); };
+$('hide-hint').onclick = () => { hint(false); $('show-hint').focus(); };
 $('show-hint').onclick = () => { hint(true); $('hide-hint').focus(); };
 
 $('toggle-filters').onclick = () => {
@@ -479,14 +507,15 @@ const watcher = new IntersectionObserver((entries) => {
   if (!active()) return;
   for (const entry of entries) {
     const id = (entry.target as HTMLElement).dataset.id!;
-    const card = feedCard(id);
-    if (!card || card.node !== entry.target || card.skipped || busy.has(id)) continue;
+    const card = cards.get(id);
+    if (!card || card.node !== entry.target || card.settled || busy.has(id)) continue;
     if (entry.intersectionRatio >= 0.6) {
       if (!dwell.has(id) && !looked.has(id)) {
         dwell.set(id, window.setTimeout(() => {
           dwell.delete(id);
-          if (!active() || busy.has(id) || feedCard(id)?.node !== entry.target) return;
+          if (!active() || busy.has(id) || cards.get(id)?.node !== entry.target) return;
           looked.add(id);
+          card.node.classList.add('looked');
           queueSweep();
         }, 800));
       }
@@ -514,6 +543,7 @@ function forget(card: Card) {
   cancelDwell(card.c.id);
   passed.delete(card.c.id);
   looked.delete(card.c.id);
+  card.node.classList.remove('looked');
 }
 function flushSkips(leaving = false) {
   clearTimeout(skipTimer);
@@ -530,6 +560,9 @@ addEventListener('pageshow', resumeWatcher);
 
 // Both actions use the same continuous dwell, even when automatic skipping is off.
 const lookedAt = () => live().filter(({ c }) => looked.has(c.id) && !busy.has(c.id));
+// Taken away without pressing 不要 on each one: these can be brought back together.
+const batches = new Set<string>();
+const moved = () => [...cards.values()].filter(card => (card.settled === 'skipped' || card.settled === 'rejected') && batches.has(card.c.id));
 const sweepBar = $('sweep-bar');
 const sweep = $('sweep');
 let sweepQueued = false;
@@ -542,9 +575,12 @@ function queueSweep() {
     const end = $('feed-status').querySelector('.state:not(.bad)');
     const host = end && end.getBoundingClientRect().top < innerHeight ? end : $('view-feed');
     if (sweepBar.parentElement !== host) host.append(sweepBar);
-    const n = lookedAt().length;
-    sweepBar.hidden = n < 2;
-    $('sweep-count').textContent = `看過 ${n} 張`;
+    const n = lookedAt().length, gone = moved().length;
+    sweepBar.hidden = n < 2 && !gone;
+    sweep.hidden = n < 2;
+    sweep.textContent = `不要看過的 ${n} 張`;
+    $('moved').hidden = !gone;
+    $('sweep-count').textContent = `已移走 ${gone} 張`;
   });
 }
 addEventListener('scroll', queueSweep, { passive: true });
@@ -553,9 +589,11 @@ sweep.onclick = () => {
   const list = lookedAt();
   if (active() && list.length >= 2) rejectBatch(list, false);
 };
+$('undo-moved').onclick = () => restore(moved());
 
 // Rejected pictures have their own offset. A restore removes one server row,
 // so the next page starts at the number of cards still in this grid.
+let rejectedHow = '', rejectedTotal = 0;
 let rejectedVersion = 0, rejectedLoading = false, rejectedDone = false;
 const rejectedGrid = $('rejected-grid');
 const rejectedStatus = $('rejected-status');
@@ -570,24 +608,32 @@ function resetRejected() {
 async function moreRejected(): Promise<void> {
   if (tabName !== 'rejected' || rejectedLoading || rejectedDone) return;
   const version = rejectedVersion;
-  const offset = rejectedGrid.childElementCount;
+  const offset = live(rejected).length;
   rejectedLoading = true;
-  rejectedStatus.replaceChildren(offset ? '載入更多圖片…' : skeletons());
-  if (!offset) $('feed-notice').textContent = '正在載入不要的圖片';
+  const first = !rejectedGrid.childElementCount;
+  rejectedStatus.replaceChildren(first ? skeletons() : '載入更多圖片…');
+  if (first) $('feed-notice').textContent = '正在載入不要的圖片';
   try {
-    const page = await api<{ total: number; items: Candidate[] }>(`/api/discover/rejected?limit=36&offset=${offset}`);
+    const params = new URLSearchParams({ limit: '36', offset: String(offset) });
+    if (rejectedHow) params.set('how', rejectedHow);
+    if (select('r-work').value) params.set('work', select('r-work').value);
+    const page = await api<{ total: number; items: Candidate[]; counts: Record<string, number>; works: { title: string; count: number }[] }>(`/api/discover/rejected?${params}`);
     if (version !== rejectedVersion) return;
     rejectedLoading = false;
-    if (offset !== rejectedGrid.childElementCount) return void moreRejected();
+    if (offset !== live(rejected).length) return void moreRejected();
+    rejectedTotal = page.total;
+    drawRejectedTools(page.counts, page.works);
+    let added = 0;
     for (const item of page.items) {
       if (rejected.has(item.id)) continue;
       const card = makeCard({ view: 'rejected', item });
       rejected.set(item.id, card);
       rejectedGrid.append(card.node);
+      added++;
     }
-    rejectedDone = offset + page.items.length >= page.total || rejectedGrid.childElementCount === offset;
+    rejectedDone = offset + page.items.length >= page.total || !added;
     rejectedStatus.replaceChildren();
-    if (tabName === 'rejected') $('feed-notice').textContent = page.total ? `已載入 ${rejectedGrid.childElementCount} 張不要的圖片` : '沒有不要的圖片';
+    if (tabName === 'rejected') $('feed-notice').textContent = page.total ? `不要的圖片共 ${page.total} 張` : '沒有不要的圖片';
     updateRejected();
   } catch (e) {
     if (version !== rejectedVersion || expired(e)) return;
@@ -597,189 +643,171 @@ async function moreRejected(): Promise<void> {
       actions: [{ label: '再試一次', primary: true, run: () => { rejectedDone = false; moreRejected(); } }] }));
   }
 }
+function drawRejectedTools(counts: Record<string, number>, works: { title: string; count: number }[]) {
+  for (const b of $('r-how').querySelectorAll('button')) {
+    b.setAttribute('aria-pressed', String(b.value === rejectedHow));
+    b.querySelector('small')!.textContent = String(counts[b.value || 'all']);
+  }
+  const field = select('r-work'), keep = field.value;
+  field.replaceChildren(el('option', { value: '' }, '所有作品'), ...works.map(w => el('option', { value: w.title }, `${w.title}（${w.count}）`)));
+  field.value = keep;
+  if (field.selectedIndex < 0) field.value = '';
+  $('rejected-tools').hidden = !works.length;
+}
+for (const b of $('r-how').querySelectorAll('button')) b.onclick = () => { rejectedHow = b.value; resetRejected(); };
+$('r-work').onchange = () => resetRejected();
 function updateRejected() {
   updatePosition();
   if (rejectedLoading || tabName !== 'rejected' || rejectedStatus.querySelector('.state.bad')) return;
   if (rejectedGrid.childElementCount) rejectedStatus.replaceChildren();
-  else if (rejectedDone) rejectedStatus.replaceChildren(stateBlock({ title: '沒有不要的圖片',
-    text: '標成「不要」或自動略過的圖都能在這裡救回來。', actions: [{ label: '回到推薦', run: () => tab('feed') }] }));
+  else if (rejectedDone) rejectedStatus.replaceChildren(rejectedHow || select('r-work').value
+    ? stateBlock({ title: '沒有符合條件的圖片', actions: [{ label: '清除條件', primary: true, run: () => { rejectedHow = ''; select('r-work').value = ''; resetRejected(); } }] })
+    : stateBlock({ title: '沒有不要的圖片', text: '標成「不要」或滑過移走的圖，都能在這裡救回來。', actions: [{ label: '回到推薦', run: () => tab('feed') }] }));
   if ($('rejected-sentinel').getBoundingClientRect().top < innerHeight + 400) moreRejected();
 }
 new IntersectionObserver(([entry]) => { if (entry.isIntersecting) moreRejected(); }, { rootMargin: '600px' }).observe($('rejected-sentinel'));
 
-function removeCard(card: Card) {
-  if (!card.node.isConnected) return;
-  const list = card.view === 'rejected' ? rejected : cards;
-  if (list === cards) forget(card);
-  masonry.unobserve(card.node);
-  const place = document.createComment('');
-  list.set(card.c.id, place);
-  card.node.replaceWith(place);
-}
-
-function skippedCard(card: Card) {
-  if (!card.node.isConnected) return;
-  forget(card);
-  card.skipped = true;
-  card.node.classList.add('skipped');
+function settle(card: Card, how: Outcome) {
+  if (card.settled || !card.node.isConnected) return;
+  const focused = card.node.contains(document.activeElement);
+  if (card.view === 'feed') forget(card);
+  card.settled = how;
+  card.adding = false;
+  if (card.view === 'feed') card.yes.textContent = card.force ? '仍然加入' : '加入';
+  card.node.classList.add('settled', how);
   for (const child of card.node.children) (child as HTMLElement).inert = true;
-  card.node.append(el('button', { className: 'btn rescue', type: 'button', 'aria-label': `救回來「${card.c.work}」`,
-    onclick: () => restore([card]) }, '救回來'));
+  const { said, undo: label } = OUTCOME[how];
+  const bar = el('div', { className: 'outcome' }, el('span', { role: 'status' }, said));
+  if (how === 'accepted') bar.append(el('a', { href: collection(card.imported!) }, '在畫廊查看'));
+  if (how !== 'accepted' || card.undoable) {
+    bar.append(el('button', { className: 'btn rescue', type: 'button', 'aria-label': `${label}「${card.c.work}」`, onclick: () => undo(card) }, label));
+  }
+  card.node.append(bar);
+  if (focused && !viewer.open) (bar.querySelector('button, a') as HTMLElement).focus({ preventScroll: true });
 }
-
-function offerUndo(list: Card[], error = '') {
-  const message = list.length ? `${list.length} 張已移到「不要的」` : '';
-  const action = list.length ? { label: '復原', run: () => restore(list) } : undefined;
-  toast([message, error].filter(Boolean).join('。'), { action, ms: 15000, tone: error ? 'bad' : undefined });
+function unsettle(card: Card) {
+  if (!card.settled) return;
+  const focused = card.node.contains(document.activeElement);
+  card.node.classList.remove('settled', card.settled);
+  card.settled = card.imported = undefined;
+  card.node.querySelector('.outcome')?.remove();
+  for (const child of card.node.children) (child as HTMLElement).inert = false;
+  renderDecision(card);
+  if (focused) card.node.querySelector<HTMLElement>('.picture')!.focus({ preventScroll: true });
+  if (card.view === 'feed' && active()) watcher.observe(card.node);
 }
 
 let feedStale = false;
-function putBack(list: List, card: Card) {
-  const place = list.get(card.c.id);
-  if (!(place instanceof Comment)) return;
-  place.replaceWith(card.node);
-  list.set(card.c.id, card);
-  masonry.observe(card.node);
-  renderDecision(card);
+/** The server has put these back among the undecided ones: show it wherever they are on this page. */
+function backToFeed(c: Candidate) {
+  for (const set of Object.values(visit)) set.delete(c.id);
+  batches.delete(c.id);
+  const shown = cards.get(c.id);
+  if (shown) { unsettle(shown); adjustProgress(c, 1); } else feedStale = true;
 }
-function restoreFeed(original: Card) {
-  const { c } = original;
-  const entry = cards.get(c.id);
-  visit.rejected.delete(c.id);
-  visit.skipped.delete(c.id);
-  adjustProgress(c, 1);
-  if (!entry) { feedStale = true; return; }
-  if (entry instanceof Comment) {
-    putBack(cards, original.view === 'feed' ? original : makeCard({ view: 'feed', item: c }));
-  } else if (entry.skipped) {
-    entry.skipped = false;
-    entry.node.classList.remove('skipped');
-    entry.node.querySelector('.rescue')?.remove();
-    for (const child of entry.node.children) (child as HTMLElement).inert = false;
-    renderDecision(entry);
-  }
-  const shown = feedCard(c.id);
-  if (shown && active()) watcher.observe(shown.node);
+function refreshLists() {
+  count();
+  drawKinds();
+  updateFeed();
+  updateRejected();
+}
+
+function undo(card: Card) {
+  if (card.imported) return undoImport(card);
+  if (card.settled === 'restored') return rejectAgain(card);
+  return restore([card]);
 }
 
 async function restore(list: Card[]) {
   const pending = list.filter(({ c }) => !busy.has(c.id));
-  if (!pending.length) return;
-  const rescue = pending[0].view === 'rejected' ? pending[0] : undefined;
-  const focused = rescue?.node.contains(document.activeElement);
-  for (const { c } of pending) busy.add(c.id);
-  if (rescue) {
-    rescue.failure = undefined;
-    renderDecision(rescue);
-  }
+  for (const card of pending) { busy.add(card.c.id); card.failure = undefined; if (!card.settled) renderDecision(card); }
   try {
     while (pending.length) {
       const chunk = pending.slice(0, 500);
       await api('/api/discover/restore', 'POST', { ids: chunk.map(({ c }) => c.id) });
       for (const card of chunk) {
         unlock(card.c);
-        const previous = visit.skipped.has(card.c.id) ? 'skipped' : visit.rejected.has(card.c.id) ? 'rejected' : undefined;
-        restoreFeed(card);
-        const other = rejected.get(card.c.id);
-        if (isCard(other)) advanceAfterRemoval(other, focused);
-        if (rescue) toast('已救回來', { ms: 15000, action: { label: '復原', run: () => undoRescue(card, previous) } });
+        backToFeed(card.c);
+        if (card.view === 'rejected') {
+          const next = current === card ? await neighbour(card) : undefined;
+          settle(card, 'restored');
+          if (current === card) { if (next) openViewer(next); else closeViewer(); }
+        }
       }
       pending.splice(0, chunk.length);
     }
-    if (!rescue) toast('已復原');
+    if (viewer.open) toast('已救回');
   } catch (e) {
-    for (const { c } of pending) unlock(c);
-    if (expired(e)) return;
-    if (rescue?.node.isConnected) {
-      rescue.failure = { action: 'restore', message: `救回失敗：${explain(e)}` };
-      renderDecision(rescue);
-    } else toast(`無法復原：${explain(e)}`, { tone: 'bad', action: { label: '再試一次', run: () => restore(pending) } });
-  } finally {
-    count();
-    drawKinds();
-    if (feedStale && tabName === 'feed') reload(); else updateFeed();
-    updateRejected();
-  }
+    for (const card of pending) {
+      unlock(card.c);
+      if (!card.settled) { card.failure = { action: 'restore', message: `沒有救回：${explain(e)}` }; renderDecision(card); }
+    }
+    if (!expired(e) && pending.some(card => card.settled)) toast(`沒有復原：${explain(e)}`, { tone: 'bad', action: { label: '再試一次', run: () => restore(pending) } });
+  } finally { refreshLists(); }
 }
 
-async function undoRescue(card: Card, previous?: 'skipped' | 'rejected') {
+async function rejectAgain(card: Card) {
   const { c } = card;
   if (busy.has(c.id)) return;
   busy.add(c.id);
   try {
-    const { rejected: changed } = await api<{ rejected: number }>('/api/discover/reject', 'POST', { ids: [c.id] });
-    if (!changed) return;
-    if (previous) visit[previous].add(c.id);
-    const shown = feedCard(c.id);
-    if (shown) {
-      adjustProgress(c, -1);
-      if (previous === 'skipped' && current !== shown) skippedCard(shown);
-      else advanceAfterRemoval(shown);
-    }
-    if (rejected.get(c.id) instanceof Comment) putBack(rejected, card);
-    else if (tabName === 'rejected' && !viewer.open) resetRejected();
-    toast('已復原');
+    await api('/api/discover/reject', 'POST', { ids: [c.id] });
+    unsettle(card);
+    const shown = cards.get(c.id);
+    if (shown) { settle(shown, 'rejected'); adjustProgress(c, -1); }
   } catch (e) {
-    if (!expired(e)) toast(`無法復原：${explain(e)}`, { tone: 'bad', action: { label: '再試一次', run: () => undoRescue(card, previous) } });
-  } finally {
-    unlock(c);
-    count();
-    drawKinds();
-    updateFeed();
-    updateRejected();
-  }
+    if (!expired(e)) toast(`沒有復原：${explain(e)}`, { tone: 'bad', action: { label: '再試一次', run: () => rejectAgain(card) } });
+  } finally { unlock(c); refreshLists(); }
 }
 
-async function rejectBatch(list: Card[], skip: boolean, keepalive = false) {
+async function undoImport(card: Card) {
+  const { c, imported } = card;
+  if (busy.has(c.id) || !imported) return;
+  busy.add(c.id);
+  try {
+    await api('/api/discover/undo-import', 'POST', { id: imported });
+    for (const other of [card, ...(searchCards.get(c.source) ?? [])]) {
+      if (other.imported !== imported) continue;
+      other.imported = other.undoable = undefined;
+      if (!other.settled) renderDecision(other);
+    }
+    backToFeed(c);
+  } catch (e) {
+    if (!expired(e)) toast(`沒有復原：${explain(e)}`, { tone: 'bad' });
+  } finally { unlock(c); refreshLists(); }
+}
+
+async function rejectBatch(list: Card[], auto: boolean, keepalive = false) {
   for (const card of list) {
     busy.add(card.c.id);
     forget(card);
     card.yes.disabled = card.no!.disabled = true;
   }
   queueSweep();
-  const done: Card[] = [];
-  let error = '';
   try {
     for (let i = 0; i < list.length; i += 500) {
       const chunk = list.slice(i, i + 500);
-      await api('/api/discover/reject', 'POST', { ids: chunk.map(({ c }) => c.id) }, { keepalive });
-      for (const card of chunk) {
-        const shown = feedCard(card.c.id) ?? card;
-        adjustProgress(card.c, -1);
-        if (skip) { skippedCard(shown); visit.skipped.add(card.c.id); }
-        else { removeCard(shown); done.push(shown); visit.rejected.add(shown.c.id); }
+      await api('/api/discover/reject', 'POST', { ids: chunk.map(({ c }) => c.id), auto }, { keepalive });
+      for (const { c } of chunk) {
+        const shown = cards.get(c.id);
+        adjustProgress(c, -1);
+        batches.add(c.id);
+        visit[auto ? 'skipped' : 'rejected'].add(c.id);
+        if (shown) settle(shown, auto ? 'skipped' : 'rejected');
       }
     }
   } catch (e) {
-    if (expired(e)) return;
-    error = `${skip ? '自動略過' : '批次移除'}失敗：${explain(e)}`;
+    if (!expired(e)) toast(`沒有移走：${explain(e)}`, { tone: 'bad' });
   } finally {
     for (const { c } of list) {
       unlock(c);
-      const card = feedCard(c.id);
-      if (card && !card.skipped) {
+      const card = cards.get(c.id);
+      if (card && !card.settled) {
         renderDecision(card);
         if (active()) watcher.observe(card.node);
       }
     }
-    count();
-    drawKinds();
-    updateFeed();
-  }
-  if (tabName === 'rejected' && !viewer.open) resetRejected();
-  if (done.length && tabName === 'feed') scrollTo({ top: 0 });
-  if (done.length || error) offerUndo(done, error);
-}
-
-function advanceAfterRemoval(card: Card, focused = false) {
-  const list = navigable(card);
-  const index = list.indexOf(card);
-  const next = list[index + 1] ?? list[index - 1];
-  removeCard(card);
-  if (current === card) {
-    if (next) openViewer(next); else closeViewer();
-  } else if (focused && tabName === card.view && !viewer.open && document.activeElement === document.body) {
-    (next?.node.querySelector('button') ?? button('tab-' + tabName)).focus({ preventScroll: true });
+    refreshLists();
   }
 }
 
@@ -789,11 +817,11 @@ function primary(card: Card) {
 }
 async function decide(card: Card, action: 'accept' | 'reject') {
   const { c, query, view } = card;
-  if (busy.has(c.id) || !card.node.isConnected || card.skipped || (action === 'reject' && view !== 'feed')) return;
-  const focused = card.node.contains(document.activeElement);
+  if (busy.has(c.id) || !card.node.isConnected || card.settled || (action === 'reject' && view !== 'feed')) return;
   busy.add(c.id);
   if (view === 'feed') forget(card);
   card.failure = undefined;
+  card.adding = action === 'accept';
   renderDecision(card);
   queueSweep();
   const path = `/api/discover/feed/${encodeURIComponent(c.id)}/${action}`;
@@ -806,42 +834,37 @@ async function decide(card: Card, action: 'accept' | 'reject') {
       });
     } else if (action === 'accept') result = await api<ImportResult>(path, 'POST', { force: card.force });
     else await api(path, 'POST');
-    const shown = query ? card : feedCard(c.id) ?? card;
     if (result?.status === 'duplicate') {
-      shown.near = result.nearest;
-      shown.force = true;
+      card.near = result.nearest;
+      card.force = true;
       return;
     }
-    if (!query) {
-      adjustProgress(c, -1);
-      advanceAfterRemoval(shown, focused);
-    }
     if (result) {
-      const match = searchCards.get(c.source)?.find(item => item.c.id === c.id);
-      if (match) { match.imported = result.id; match.near = undefined; match.failure = undefined; }
-      confirmImport(result);
-    } else {
-      visit.rejected.add(shown.c.id);
-      offerUndo([shown]);
-      if (tabName === 'rejected' && !viewer.open) resetRejected();
+      const undoable = result.status === 'imported';
+      if (undoable) visit.added.add(c.id);
+      for (const other of [card, ...(searchCards.get(c.source) ?? [])]) {
+        if (other.c.id === c.id) Object.assign(other, { imported: result.id, undoable, near: undefined, failure: undefined });
+      }
+    } else visit.rejected.add(c.id);
+    if (query) return;
+    const next = current === card ? await neighbour(card) : undefined;
+    adjustProgress(c, -1);
+    settle(card, result ? 'accepted' : 'rejected');
+    if (current === card) {
+      if (next) openViewer(next); else closeViewer();
+      // The card with its own way back is behind the viewer, so here the message has to offer it.
+      toast(`「${c.work}」${OUTCOME[result ? 'accepted' : 'rejected'].said}`, { ms: 6000, action: card.undoable || !result ? { label: '復原', run: () => undo(card) } : undefined });
     }
   } catch (e) {
     if (expired(e)) return;
-    const message = `${action === 'accept' ? '加入' : '移除'}失敗：${explain(e)}`;
-    if (card.node.isConnected) card.failure = { action, message };
-    else toast(message, { tone: 'bad' });
+    card.failure = { action, message: `${action === 'accept' ? '沒有加入' : '沒有移走'}：${explain(e)}` };
   } finally {
     unlock(c);
-    const shown = feedCard(c.id);
-    if (shown && !shown.skipped) {
-      renderDecision(shown);
-      if (active()) watcher.observe(shown.node);
+    if (!card.settled) {
+      renderDecision(card);
+      if (view === 'feed' && active()) watcher.observe(card.node);
     }
-    if (!query) {
-      count();
-      drawKinds();
-      updateFeed();
-    }
+    refreshLists();
   }
 }
 
@@ -854,14 +877,28 @@ function viewerList(card: Card) {
 }
 function updatePosition() {
   if (!current) return;
-  const list = viewerList(current);
-  const position = list.indexOf(current) + 1;
-  $('v-position').textContent = `${position} / ${list.length}`;
-  $('v-position').setAttribute('aria-label', `第 ${position} 張，共 ${list.length} 張`);
-  button('v-prev').disabled = button('v-next').disabled = list.length < 2;
+  const list = viewerList(current), at = list.indexOf(current) + 1;
+  if (!at) return;
+  const total = Math.max(list.length, current.view === 'feed' ? feedTotal : current.view === 'rejected' ? rejectedTotal : 0);
+  $('v-position').textContent = `${at} / ${total}`;
+  $('v-position').setAttribute('aria-label', `第 ${at} 張，共 ${total} 張`);
+  button('v-prev').disabled = at < 2;
+  button('v-next').disabled = at >= total;
+  if (at > list.length - 6) loadBehind(current);
 }
-function navigable(selected: Card) {
-  return viewerList(selected).filter(card => card === selected || !busy.has(card.c.id));
+/** The viewer runs through the whole list, not only through what the page behind it has loaded so far. */
+function loadBehind(card: Card): Promise<void> | undefined {
+  if (card.view === 'feed' && !exhausted && !feedError) return more();
+  if (card.view === 'rejected' && !rejectedDone) return moreRejected();
+}
+async function neighbour(card: Card, direction = 1): Promise<Card | undefined> {
+  const find = () => {
+    const list = viewerList(card).filter(x => x === card || !busy.has(x.c.id));
+    return list[list.indexOf(card) + direction];
+  };
+  let next = find();
+  if (!next && direction > 0) { await loadBehind(card); next = find(); }
+  return next ?? undefined;
 }
 
 function showImage(c: Candidate) {
@@ -893,7 +930,7 @@ function showImage(c: Candidate) {
 }
 function openViewer(card: Card) {
   const { c } = card;
-  if (busy.has(c.id) || card.skipped) return;
+  if (busy.has(c.id) || card.settled) return;
   if (!viewer.open) {
     opener = card.node.querySelector('.picture');
     suspendWatcher();
@@ -920,21 +957,23 @@ function openViewer(card: Card) {
 }
 function closeViewer(fromHistory = false) {
   if (!viewer.open) return;
-  const fallback = current?.node.querySelector('button');
+  const fallback = current?.node.querySelector<HTMLElement>('button:not([inert] *)');
   current = undefined;
   viewer.close();
   $('v-img').removeAttribute('src');
   if (!fromHistory && history.state?.discoverViewer) history.back();
-  const target = opener?.isConnected ? opener : fallback?.isConnected ? fallback : button('tab-' + tabName);
+  const target = opener?.isConnected && !opener.closest('[inert]') ? opener : fallback?.isConnected ? fallback : button('tab-' + tabName);
   target.focus({ preventScroll: true });
   opener = null;
   resumeWatcher();
   queueSweep();
 }
-function step(direction: number) {
-  if (!current) return;
-  const list = navigable(current);
-  if (list.length > 1) openViewer(list[(list.indexOf(current) + direction + list.length) % list.length]);
+async function step(direction: 1 | -1) {
+  const from = current;
+  if (!from) return;
+  const next = await neighbour(from, direction);
+  if (current !== from) return;
+  if (next) openViewer(next); else toast(direction > 0 ? '這是最後一張' : '這是第一張');
 }
 pictureMode(viewer);
 $('v-close').onclick = () => closeViewer();

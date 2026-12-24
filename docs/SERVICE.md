@@ -15,8 +15,9 @@ FastAPI + SQLite（`service/afterimage`），前端是 Astro 建出來的靜態�
   和收藏很像的圖會並排給你看，按「仍然加入」才會存。
   可以按作品類型、來源、裝置篩選，或只看「還沒有桌布的作品」，點作品名稱只看那一部。
   頁面上方是掃描進度。
-  **看過的自動略過**（預設開，可關）：圖在畫面上停留約 0.8 秒、露出 6 成以上才算「看過」，之後被捲到畫面上方就自動標成不要；
-  快速滑過的不算。被略過的圖不會消失，只是變淡，按「救回來」就還原。離開頁面之後，所有不要的圖都還能在「不要的」分頁找回。「搜尋」分頁是手動查一部作品（含 TMDB 劇照預覽）。
+  **滑過就不要**（第一次打開時會問你要不要，之後記住；回答之前不會動任何圖）：圖在畫面上停留約 0.8 秒、露出 6 成以上才算「看過」，之後被捲到畫面上方就自動標成不要；
+  快速滑過的不算。決定過的圖都留在原位變淡，可以就地復原，底部也能一次把自動移走的全部救回。離開頁面之後，不要的圖都還能在「不要的」分頁找回，
+  可以分「滑過的」和「我按的」。剛加入、還沒審核的圖也能復原。「搜尋」分頁是手動查一部作品（含 TMDB 劇照預覽）。
 
 ## 資料在哪
 
@@ -130,7 +131,7 @@ uv run --directory service python -m afterimage.backup restore --repo /tmp/resto
 
 🔒 `PATCH /api/images/<id>`、`POST /api/works`、`POST /api/works/<id>/resolve-links`、
 `GET /api/discover/search`、`POST /api/discover/import`、`GET /api/discover/gaps`、
-`GET /api/discover/feed`（`limit` `offset` `kind` `source` `device` `work` `uncovered`；`by_kind` 是套用其他篩選後各類型的張數）、`GET /api/discover/rejected`（標成不要的，最近的在前）、`GET /api/discover/progress`、
+`GET /api/discover/feed`（`limit` `offset` `kind` `source` `device` `work` `uncovered`；`by_kind` 是套用其他篩選後各類型的張數）、`GET /api/discover/rejected`（標成不要的，最近的在前；`how=auto|owner` `work`）、`POST /api/discover/undo-import`（body `{"id": ...}`，收回剛匯入的圖和檔案；審核或改過的、原本就在收藏裡的會拒絕）、`GET /api/discover/progress`、
 `POST /api/discover/run`（`?refresh=true` 叫掃描器立刻醒來並重讀歷史）、`GET /api/discover/img?u=`、
 `POST /api/discover/feed/<id>/accept|reject`、`POST /api/discover/restore`（還原被略過的，同樣只動你列出的已拒絕項）、`POST /api/discover/reject`（body `{"ids": [...]}`，一次最多 500 個，
 只會把你列出的、還沒決定的標成不要；頁面上的「看過的 N 張全部不要」按鈕用它）、`GET /api/admin/backup`。

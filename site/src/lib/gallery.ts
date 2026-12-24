@@ -36,7 +36,7 @@ const grid = $('grid'), notice = $('notice'), q = $<HTMLInputElement>('q'), work
 type Card = { it: Item; a: HTMLAnchorElement; cap: HTMLElement };
 let cards: Card[] = [];
 const cardOf = new Map<string, Card>();
-const filter = { device: params.get('device') ?? 'all', emotion: params.get('emotion') ?? '', status: '' };
+const filter = { device: params.get('device') ?? 'all', emotion: params.get('emotion') ?? '', status: params.get('status') ?? '' };
 type Facet = 'device' | 'emotion' | 'work' | 'status';
 
 const STATUS: Record<string, { label: string; ok: (i: Item) => boolean }> = {
@@ -74,7 +74,8 @@ function drawCards() {
   grid.replaceChildren(...cards.map((c) => c.a));
 }
 function paintCard({ it, a, cap }: Card) {
-  cap.replaceChildren(...(EMOTIONS[it.emotion] ? [orb(it.emotion)] : []), el('span', { textContent: it.caption }));
+  const e = EMOTIONS[it.emotion];
+  cap.replaceChildren(...(e ? [orb(it.emotion)] : []), el('span', { textContent: it.caption }), ...(e ? [el('small', { textContent: e.label })] : []));
   a.querySelector('.badge')?.remove();
   const badge = it.personal ? ['lock', '個人照片，訪客看不到'] : !reviewOn ? null : it.reviewed ? ['done', '已審核'] : [`todo ${it.confidence}`, `未審核${it.confidence ? `，AI 把握度${CONF[it.confidence]}` : ''}`];
   if (badge) a.querySelector('.pic')!.append(el('span', { className: `badge ${badge[0]}`, title: badge[1], textContent: it.personal ? '個人' : it.reviewed ? '✓' : it.confidence ? `AI ${CONF[it.confidence]}` : '未審核' }));
@@ -107,7 +108,8 @@ function drawFilters() {
   document.querySelectorAll<HTMLElement>('#device button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === filter.device)));
   if (reviewOn) {
     const done = items.filter((i) => i.reviewed).length, left = items.length - done;
-    $('rv-title').textContent = left ? `還有 ${left} 張等你確認` : '全部審核完了';
+    $('rv-title').textContent = left ? `還有 ${left} 張等你確認` : `${items.length} 張都審核完了`;
+    $('review-head').classList.toggle('done', !left);
     $('rv-count').textContent = `已審核 ${done} / ${items.length}`;
     $('rv-fill').style.width = `${items.length ? (100 * done) / items.length : 0}%`;
     const base = items.filter((i) => passes(i, 'status'));
@@ -131,7 +133,7 @@ function apply() {
   $('clear').hidden = !filtering();
   notice.replaceChildren(...(n ? [] : [
     filter.status && filter.status !== 'done' && !items.some(STATUS[filter.status].ok)
-      ? stateBlock({ title: '這裡沒有等你確認的圖', text: '這個範圍都審核完了。', actions: [{ label: '看全部', run: clearFilters, primary: true }] })
+      ? stateBlock({ title: '沒有要確認的圖', actions: [{ label: '看全部', run: clearFilters, primary: true }] })
       : stateBlock({ title: '沒有符合的桌布', text: `目前的條件：${describe()}`, actions: [{ label: '清除條件', run: clearFilters, primary: true }] })]));
   layout();
   if (!box.open) history.replaceState(history.state, '', address());
@@ -145,7 +147,7 @@ function clearFilters() { q.value = ''; workSel.value = ''; filter.emotion = '';
 /** The address of the wall as it is filtered now, so a reload or a shared link shows the same. */
 function address(hash = ''): string {
   const p = new URLSearchParams();
-  if (reviewOn) p.set('review', '1');
+  if (reviewOn) { p.set('review', '1'); if (filter.status) p.set('status', filter.status); }
   if (q.value.trim()) p.set('q', q.value.trim());
   if (filter.device !== 'all') p.set('device', filter.device);
   if (filter.emotion) p.set('emotion', filter.emotion);
@@ -354,15 +356,15 @@ function renderOutbound(it: Item) {
 // ================= review (owner only): every edit is saved to the server as you make it =================
 const rvInput = $<HTMLInputElement>('rv-input');
 let pendingTitle = '';
-function resetNewWork() { pendingTitle = ''; rvInput.value = ''; $('rv-new').hidden = true; }
+function resetNewWork() { pendingTitle = ''; rvInput.value = ''; $('rv-new').hidden = true; $('rv-new-warn').textContent = ''; $('rv-confirm').classList.add('primary'); }
 /** A work that was typed but not added yet keeps the owner here until it is added or dropped: it used to vanish without a word. */
 function leaveNewWork(): boolean {
   const left = pendingTitle || rvInput.value.trim();
   if (!reviewOn || !left) return true;
   if (!pendingTitle) { addWorkFromInput(); if (!pendingTitle) return true; }
+  $('rv-new-warn').textContent = '先決定要不要加入';
   $('rv-new').scrollIntoView({ block: 'nearest' });
   $('rv-new-ok').focus();
-  toast(`「${left}」還沒加入這張圖`, { action: { label: '不加了', run: resetNewWork } });
   return false;
 }
 
@@ -428,6 +430,7 @@ function addWorkFromInput() {
   pendingTitle = v;
   $('rv-new-title').textContent = v;
   $('rv-new').hidden = false;
+  $('rv-confirm').classList.remove('primary');   // one green button at a time: the open question comes first
   $('rv-new').scrollIntoView({ block: 'nearest' });
   $('rv-kind').focus();
 }
@@ -525,6 +528,7 @@ async function load() {
 
   if (!EMOTIONS[filter.emotion]) filter.emotion = '';
   if (!['desktop', 'phone'].includes(filter.device)) filter.device = 'all';
+  if (!reviewOn || !Object.hasOwn(STATUS, filter.status)) filter.status = '';
   q.value = params.get('q') ?? '';
   const work = params.get('work') ?? '';
   if (work === '__none' || workTitle.has(work)) { workSel.append(opt(work, '')); workSel.value = work; }
@@ -552,6 +556,7 @@ $('rv-skip').addEventListener('click', nextUnreviewed);
 $('rv-clear').addEventListener('click', () => current && clearWorks(current));
 $('rv-personal').addEventListener('click', () => current && togglePersonal(current));
 $('rv-new-ok').addEventListener('click', createWork);
+$('rv-new-drop').addEventListener('click', () => { resetNewWork(); $('rv-confirm').focus(); });
 rvInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); addWorkFromInput(); } });
 rvInput.addEventListener('change', addWorkFromInput);
 load();
