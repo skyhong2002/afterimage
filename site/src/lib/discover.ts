@@ -546,11 +546,12 @@ function forget(card: Card) {
   looked.delete(card.c.id);
   card.node.classList.remove('looked');
 }
+let sent: Promise<void> | undefined;   // the last skips on their way to the server
 function flushSkips(leaving = false) {
   clearTimeout(skipTimer);
   const list = live().filter(card => passed.has(card.c.id) && !busy.has(card.c.id) && !asking(card));
   passed.clear();
-  if (autoskip.checked && list.length) return rejectBatch(list, true, leaving);
+  if (autoskip.checked && list.length) sent = rejectBatch(list, true, leaving);
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { suspendWatcher(); flushSkips(true); }
@@ -591,7 +592,7 @@ sweep.onclick = () => {
   if (!active() || list.length < 2) return;
   // The decided cards stay, so go on to the next picture instead of leaving a screen full of them.
   rejectBatch(list, false).then(() => {
-    const next = live()[0]?.node;
+    const next = live().find(card => card.node.getBoundingClientRect().bottom > 0)?.node;
     if (next && active() && next.getBoundingClientRect().bottom > innerHeight * 0.6) next.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   });
 };
@@ -1137,8 +1138,7 @@ $('form').onsubmit = e => { e.preventDefault(); runSearch(); };
 
 const tabs: Tab[] = ['feed', 'search', 'rejected'];
 function tab(which: Tab) {
-  let sent: Promise<void> | undefined;
-  if (which !== 'feed') { suspendWatcher(); sent = flushSkips(); }
+  if (which !== 'feed') { suspendWatcher(); flushSkips(); }
   tabName = which;
   for (const key of tabs) {
     $('view-' + key).hidden = which !== key;

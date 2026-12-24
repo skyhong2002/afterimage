@@ -3,7 +3,7 @@ import Shell from '../layouts/Shell.astro';
 ---
 <Shell title="登入 · afterimage" page="login">
   <main id="content" class="login">
-    <form id="form" autocomplete="on">
+    <form id="form" method="post" autocomplete="on">{/* post: without the script a password must not end up in the address */}
       <img src="/favicon.svg" alt="" width="64" height="64" />
       <h1>登入</h1>
       <p id="why" class="dim">擁有者登入後可以審核收藏、發掘新的桌布。</p>
@@ -25,7 +25,8 @@ import Shell from '../layouts/Shell.astro';
   const pw = $<HTMLInputElement>('pw'), go = $<HTMLButtonElement>('go'), msg = $('msg'), reveal = $('reveal');
   // only ever go back to a path on this site
   // (parsed the way the browser will: "/<tab>/other.site" looks like a path and is not one)
-  const asked = new URL(new URLSearchParams(location.search).get('next') ?? '/', location.origin);
+  let asked = new URL('/', location.origin);
+  try { asked = new URL(new URLSearchParams(location.search).get('next') ?? '/', location.origin); } catch { /* not an address: stay with the gallery */ }
   const next = asked.origin === location.origin ? asked.href : '/';
   if (asked.pathname.startsWith('/discover')) $('why').textContent = '「發掘」只有擁有者能用。登入後會直接帶你過去。';
   if (asked.searchParams.get('review') === '1') $('why').textContent = '「審核」只有擁有者能用。登入後會直接帶你過去。';

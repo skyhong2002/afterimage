@@ -448,7 +448,9 @@ function touchWithUndo(it: Item, change: () => void, message: string) {
   touch(it);
   const after = snap(it);
   toast(message, { action: { label: '復原', run: () => {
-    const untouched = JSON.stringify(snap(it)) === JSON.stringify(after);
+    const now = JSON.stringify(snap(it));
+    if (now === JSON.stringify(before)) return;   // it was not stored and is back already
+    const untouched = now === JSON.stringify(after);
     if (before.personal !== after.personal) it.personal = before.personal;
     if (before.works.join() !== after.works.join()) it.works = [...before.works, ...it.works.filter((w) => !before.works.includes(w))];
     touch(it, untouched ? before.reviewed : true);
