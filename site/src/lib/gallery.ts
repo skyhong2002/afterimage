@@ -249,7 +249,7 @@ function show(it: Item) {
   const fresh = shownId !== it.id || !box.open;
   if (fresh) {
     shownId = it.id; loadPicture(it);
-    if (!failed) $('rv-save').textContent = unsaved ? '上一張儲存中…' : '';
+    if (failed) drawSaving(it); else $('rv-save').textContent = unsaved ? '上一張儲存中…' : '';
   }
   $('lb-pos').textContent = queue[pos] === it ? `${pos + 1} / ${queue.length}` : '沿著聯想';
   $('prev').hidden = $('next').hidden = queue.length < 2;
@@ -383,47 +383,76 @@ let saving: Promise<unknown> = Promise.resolve(); // saves run one after another
 let unsaved = 0;
 addEventListener('beforeunload', (ev) => { if (unsaved) ev.preventDefault(); });
 
+type Edit = { it: Item; want: Snap; base: Snap };   // base: what the server had when this edit failed
+let failed: Edit | null = null;
+const newest = new Map<string, Snap>();   // per picture, the edit still on its way; each one carries all earlier ones
+function drawSaving(about: Item, done = false, why = '') {
+  const line = $('rv-save'), here = about === current;
+  line.className = failed ? 'bad' : '';
+  if (failed) {
+    const edit = failed;
+    line.replaceChildren(`${edit.it === current ? '' : `「${edit.it.caption}」`}沒有存成${why && `，${why}`} `, el('button', { type: 'button', textContent: '再試一次', onclick: () => retrySave(edit) }));
+    return;
+  }
+  line.replaceChildren(`${here ? '' : '上一張'}${done ? '已儲存' : '儲存中…'} `);
+  if (!here && done) line.append(el('button', { type: 'button', textContent: '回上一張', onclick: () => leaveNewWork() && go(about, 'step') }));
+}
+function retrySave(edit: Edit) {
+  const { it, want, base } = edit;
+  if (failed === edit) failed = null;
+  if (newest.has(it.id) || saved.get(it.id) !== base) { toast('這張後來又改過，沒有套用舊的修改'); return; }
+  Object.assign(it, snap({ ...it, ...want }));
+  touch(it, want.reviewed);
+  if (current !== it && box.open) go(it, 'step');
+}
+
 function refresh(it: Item) {
   paintCard(cardOf.get(it.id)!);
   apply();
   if (current === it && box.open) show(it);
 }
-let failed: { it: Item; want: Snap } | null = null;
-function drawSaving(about: Item, done = false, why = '') {
-  const line = $('rv-save'), here = about === current;
-  line.className = failed ? 'bad' : '';
-  line.replaceChildren(failed ? `沒有存成${why && `，${why}`} ` : `${here ? '' : '上一張'}${done ? '已儲存' : '儲存中…'} `);
-  if (failed) line.append(el('button', { type: 'button', textContent: '再試一次', onclick: retrySave }));
-  else if (!here && done) line.append(el('button', { type: 'button', textContent: '回上一張', onclick: () => leaveNewWork() && go(about, 'step') }));
-}
-function retrySave() { if (!failed) return; const { it, want } = failed; Object.assign(it, want); touch(it, want.reviewed); if (current !== it) go(it, 'step'); }
 
 // Any edit counts as a review. The screen updates at once; the save follows.
 function touch(it: Item, reviewed = true) {
   it.reviewed = reviewed;
-  unsaved++; failed = null;
+  unsaved++;
+  if (failed?.it === it) failed = null;
+  const want = snap(it);
+  newest.set(it.id, want);
   refresh(it);
   drawSaving(it);
-  const want = snap(it);
   saving = saving
     .then(() => api(`/api/images/${it.id}`, 'PATCH', want))
-    .then(() => { saved.set(it.id, want); unsaved--; if (!failed) drawSaving(it, !unsaved); })
+    .then(() => {
+      saved.set(it.id, want); unsaved--;
+      if (newest.get(it.id) === want) newest.delete(it.id);
+      if (!failed) drawSaving(it, !unsaved);
+    })
     .catch((e) => {
       unsaved--;
+      if (newest.get(it.id) !== want) return;   // a newer edit holds this one too and is still to be sent
+      newest.delete(it.id);
       if (expired(e)) return;
-      Object.assign(it, snap({ ...it, ...saved.get(it.id)! }));
-      failed = { it, want };
+      const base = saved.get(it.id)!, edit = { it, want, base };
+      Object.assign(it, snap({ ...it, ...base }));
+      failed = edit;
       refresh(it);
       drawSaving(it, false, explain(e));
-      if (current !== it || !box.open) toast(`「${it.caption}」沒有存成，已還原。${explain(e)}`, { tone: 'bad', ms: 12000, action: { label: '再試一次', run: retrySave } });
+      if (current !== it || !box.open) toast(`「${it.caption}」沒有存成，已還原。${explain(e)}`, { tone: 'bad', ms: 12000, action: { label: '再試一次', run: () => retrySave(edit) } });
     });
 }
-/** For edits that throw something away: do it, and offer to take it back. */
+/** For edits that throw something away: do it, and offer to take back that one thing. What was changed after it stays. */
 function touchWithUndo(it: Item, change: () => void, message: string) {
   const before = snap(it);
   change();
   touch(it);
-  toast(message, { action: { label: '復原', run: () => { Object.assign(it, before); touch(it, before.reviewed); } } });
+  const after = snap(it);
+  toast(message, { action: { label: '復原', run: () => {
+    const untouched = JSON.stringify(snap(it)) === JSON.stringify(after);
+    if (before.personal !== after.personal) it.personal = before.personal;
+    if (before.works.join() !== after.works.join()) it.works = [...before.works, ...it.works.filter((w) => !before.works.includes(w))];
+    touch(it, untouched ? before.reviewed : true);
+  } } });
 }
 const clearWorks = (it: Item) => { if (it.works.length) touchWithUndo(it, () => { it.works = []; }, '已清除這張圖的作品'); };
 const togglePersonal = (it: Item) => touchWithUndo(it, () => { it.personal = !it.personal; }, it.personal ? '已改成公開，訪客看得到這張' : '已設為個人照片，訪客看不到');

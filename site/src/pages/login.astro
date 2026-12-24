@@ -24,10 +24,11 @@ import Shell from '../layouts/Shell.astro';
   import { $ } from '../lib/ui';
   const pw = $<HTMLInputElement>('pw'), go = $<HTMLButtonElement>('go'), msg = $('msg'), reveal = $('reveal');
   // only ever go back to a path on this site
-  const raw = new URLSearchParams(location.search).get('next') ?? '/';
-  const next = /^\/(?![/\\])/.test(raw) ? raw : '/';
-  if (next.startsWith('/discover')) $('why').textContent = '「發掘」只有擁有者能用。登入後會直接帶你過去。';
-  if (next.includes('review=1')) $('why').textContent = '「審核」只有擁有者能用。登入後會直接帶你過去。';
+  // (parsed the way the browser will: "/<tab>/other.site" looks like a path and is not one)
+  const asked = new URL(new URLSearchParams(location.search).get('next') ?? '/', location.origin);
+  const next = asked.origin === location.origin ? asked.href : '/';
+  if (asked.pathname.startsWith('/discover')) $('why').textContent = '「發掘」只有擁有者能用。登入後會直接帶你過去。';
+  if (asked.searchParams.get('review') === '1') $('why').textContent = '「審核」只有擁有者能用。登入後會直接帶你過去。';
 
   reveal.addEventListener('click', () => {
     const show = pw.type === 'password';

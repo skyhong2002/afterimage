@@ -137,7 +137,7 @@ function makeCard(data: { view: 'feed' | 'rejected'; item: Candidate } | { view:
   const { view } = data;
   const it = data.view === 'search' ? data.item : undefined;
   const c: Candidate = data.view === 'search'
-    ? { ...data.item, work: data.item.label || data.query.title, kind: data.query.kind }
+    ? { ...data.item, work: data.query.title, kind: data.query.kind }
     : data.item;
   const previewOnly = !!it && (!it.importable || it.source === 'tmdb');
   const note = el('div', { className: 'note', role: 'status' });
@@ -502,12 +502,14 @@ function cancelDwell(id: string) {
   clearTimeout(dwell.get(id));
   dwell.delete(id);
 }
+/** A card that is showing a lookalike or a failure waits for an answer. Scrolling past it is not one. */
+const asking = (card: Card) => !!card.near || !!card.failure;
 const watcher = new IntersectionObserver((entries) => {
   if (!active()) return;
   for (const entry of entries) {
     const id = (entry.target as HTMLElement).dataset.id!;
     const card = cards.get(id);
-    if (!card || card.node !== entry.target || card.settled || busy.has(id)) continue;
+    if (!card || card.node !== entry.target || card.settled || busy.has(id) || asking(card)) continue;
     if (entry.intersectionRatio >= 0.6) {
       if (!dwell.has(id) && !looked.has(id)) {
         dwell.set(id, window.setTimeout(() => {
@@ -546,9 +548,9 @@ function forget(card: Card) {
 }
 function flushSkips(leaving = false) {
   clearTimeout(skipTimer);
-  const list = live().filter(({ c }) => passed.has(c.id) && !busy.has(c.id));
+  const list = live().filter(card => passed.has(card.c.id) && !busy.has(card.c.id) && !asking(card));
   passed.clear();
-  if (autoskip.checked && list.length) rejectBatch(list, true, leaving);
+  if (autoskip.checked && list.length) return rejectBatch(list, true, leaving);
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { suspendWatcher(); flushSkips(true); }
@@ -558,7 +560,7 @@ addEventListener('pagehide', () => { suspendWatcher(); flushSkips(true); });
 addEventListener('pageshow', resumeWatcher);
 
 // Both actions use the same continuous dwell, even when automatic skipping is off.
-const lookedAt = () => live().filter(({ c }) => looked.has(c.id) && !busy.has(c.id));
+const lookedAt = () => live().filter(card => looked.has(card.c.id) && !busy.has(card.c.id) && !asking(card));
 // Taken away without pressing 不要 on each one: these can be brought back together.
 const batches = new Set<string>();
 const moved = () => [...cards.values()].filter(card => (card.settled === 'skipped' || card.settled === 'rejected') && batches.has(card.c.id));
@@ -706,7 +708,8 @@ function backToFeed(c: Candidate) {
   for (const set of Object.values(visit)) set.delete(c.id);
   batches.delete(c.id);
   const shown = cards.get(c.id);
-  if (shown) { unsettle(shown); adjustProgress(c, 1); } else feedStale = true;
+  if (!shown) feedStale = true;
+  else if (shown.settled) { unsettle(shown); adjustProgress(c, 1); }
 }
 function refreshLists() {
   count();
@@ -1134,7 +1137,8 @@ $('form').onsubmit = e => { e.preventDefault(); runSearch(); };
 
 const tabs: Tab[] = ['feed', 'search', 'rejected'];
 function tab(which: Tab) {
-  if (which !== 'feed') { suspendWatcher(); flushSkips(); }
+  let sent: Promise<void> | undefined;
+  if (which !== 'feed') { suspendWatcher(); sent = flushSkips(); }
   tabName = which;
   for (const key of tabs) {
     $('view-' + key).hidden = which !== key;
@@ -1147,7 +1151,10 @@ function tab(which: Tab) {
   if (which === 'feed') {
     if (feedStale) reload();
     else { resumeWatcher(); more(); }
-  } else if (which === 'rejected') resetRejected();
+  } else if (which === 'rejected') {
+    resetRejected();
+    sent?.then(() => { if (tabName === 'rejected') resetRejected(); });   // with the ones just scrolled past
+  }
   else if (!phone.matches) input('title').focus({ preventScroll: true });
 }
 for (const key of tabs) $('tab-' + key).onclick = () => { tab(key); scrollTo({ top: 0 }); };
