@@ -74,7 +74,9 @@ def test_editing_and_discovery_require_login(client):
 def test_login_rejects_a_wrong_password_and_rate_limits(client):
     for _ in range(auth.MAX_FAILS):
         assert client.post("/api/login", json={"password": "nope"}).status_code == 401
-    assert client.post("/api/login", json={"password": PASSWORD}).status_code == 429, "even the right password waits"
+    r = client.post("/api/login", json={"password": PASSWORD})
+    assert r.status_code == 429, "even the right password waits"
+    assert auth.FAIL_WINDOW - 60 < int(r.headers["retry-after"]) <= auth.FAIL_WINDOW
 
 
 def test_login_sets_a_strict_httponly_cookie_and_logout_clears_it(client):
@@ -136,6 +138,17 @@ def test_a_review_edit_updates_the_image_clears_the_ai_note_and_is_logged(owner,
     assert row["emotion"] == "anger" and row["confidence"] is None
     log = db.all("SELECT * FROM edits WHERE image_id='aaa'")
     assert len(log) == 1 and '"joy"' in log[0]["before"] and '"anger"' in log[0]["after"]
+
+
+def test_undo_review_restores_the_suggestion_together_with_the_work(owner, db):
+    add_image(owner, "aaa", works=["w1"], confidence="l")
+    with db.tx() as c:
+        c.execute("UPDATE images SET note='check title' WHERE id='aaa'")
+    assert owner.patch("/api/images/aaa", json={"works": []}).is_success
+    undo = {"works": ["w1"], "reviewed": False, "suggestion": {"confidence": "l", "note": "check title"}}
+    assert owner.patch("/api/images/aaa", json=undo).is_success
+    item = owner.get("/api/catalog").json()["items"][0]
+    assert (item["works"], item["reviewed"], item["confidence"], item["note"]) == (["w1"], False, "l", "check title")
 
 
 @pytest.mark.parametrize("body,status", [

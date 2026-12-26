@@ -474,6 +474,89 @@ def test_a_rejection_can_be_undone_but_an_accepted_picture_cannot_be_unmade(owne
     assert owner.post("/api/discover/restore", json={"ids": []}).status_code == 422
 
 
+def test_rejected_pictures_can_be_listed_again_latest_first(owner, db):
+    a, b, kept = cand(db, "Alpha", 5), cand(db, "Beta", 5, w=900, h=1800), cand(db, "Gamma", 5)
+    for cid, at in ((a, "2026-01-01 10:00:00"), (b, "2026-01-02 10:00:00")):
+        owner.post("/api/discover/reject", json={"ids": [cid]})
+        with db.tx() as c:
+            c.execute("UPDATE candidates SET decided_at=? WHERE id=?", (at, cid))
+    r = owner.get("/api/discover/rejected?limit=1").json()
+    assert (r["total"], [i["id"] for i in r["items"]]) == (2, [b])
+    assert r["items"][0]["device"] == "phone"
+    assert [i["id"] for i in owner.get("/api/discover/rejected?limit=1&offset=1").json()["items"]] == [a]
+    owner.post("/api/discover/restore", json={"ids": [a, b]})
+    assert owner.get("/api/discover/rejected").json()["total"] == 0
+    assert kept in {i["id"] for i in owner.get("/api/discover/feed").json()["items"]}
+
+
+def test_the_rejected_list_tells_scrolled_past_from_pressed_and_filters_by_work(owner, db):
+    a, b, c = cand(db, "Alpha", 5), cand(db, "Beta", 5), cand(db, "Beta", 6)
+    old = cand(db, "Alpha", 1, status="rejected")             # from before it was recorded who decided
+    owner.post("/api/discover/reject", json={"ids": [a, b], "auto": True})
+    owner.post(f"/api/discover/feed/{c}/reject")
+    get = lambda q="": owner.get("/api/discover/rejected" + q).json()
+    ids = lambda r: {i["id"] for i in r["items"]}
+    assert (ids(get()), get()["counts"]) == ({a, b, c, old}, {"all": 4, "auto": 2, "owner": 1})
+    assert (ids(get("?how=auto")), get("?how=auto")["total"]) == ({a, b}, 2)
+    assert ids(get("?how=owner&work=Beta")) == {c}
+    assert get()["works"] == [{"title": "Alpha", "count": 2}, {"title": "Beta", "count": 2}]
+    assert owner.get("/api/discover/rejected?how=other").status_code == 422
+
+
+def test_an_import_can_be_taken_back_until_it_is_edited(owner, web, db):
+    cid = cand(db, "Alpha", 5)
+    with db.tx() as c:
+        c.execute("UPDATE candidates SET full_url='https://w.wallhaven.cc/full/a.png' WHERE id=?", (cid,))
+    web.images["https://w.wallhaven.cc/full/a.png"] = encode(picture(77))
+    s = owner.app.state.settings
+    take = lambda: owner.post(f"/api/discover/feed/{cid}/accept", json={}).json()
+    result = take()
+    img = result["id"]
+    undo = {"id": img, "receipt": result["receipt"]}
+    files = lambda: [f for d in (s.originals_dir, s.thumbs_dir, s.view_dir) for f in d.glob(f"{img}*")]
+    assert len(files()) == 3
+    assert owner.post("/api/discover/undo-import", json=undo).json()["status"] == "undone"
+    assert files() == [] and candidates(db)[cid]["status"] == "new"
+    assert owner.post("/api/discover/undo-import", json=undo).status_code == 404
+    again = take()
+    assert owner.post("/api/discover/undo-import", json=undo).status_code == 409, "a stale receipt cannot delete a reimport"
+    undo["receipt"] = again["receipt"]
+    owner.patch(f"/api/images/{img}", json={"emotion": "joy"})
+    assert owner.post("/api/discover/undo-import", json=undo).status_code == 409
+    assert len(files()) == 3, "a picture the owner has worked on is never deleted"
+
+
+def test_an_older_unreviewed_import_cannot_be_taken_back_by_id(owner, db):
+    add_image(owner, "older")
+    with db.tx() as c:
+        c.execute("UPDATE images SET origin='imported', added_at='2022-01-01' WHERE id='older'")
+    for body in ({"id": "older"}, {"id": "older", "receipt": "wrong"}):
+        assert owner.post("/api/discover/undo-import", json=body).status_code in (409, 422)
+    assert db.one("SELECT 1 FROM images WHERE id='older'")
+    assert (owner.app.state.settings.originals_dir / "older.png").is_file()
+
+
+def test_a_picture_from_the_original_collection_cannot_be_taken_back(owner, client, db):
+    add_image(client, "old1")
+    assert owner.post("/api/discover/undo-import", json={"id": "old1", "receipt": "wrong"}).status_code == 409
+    assert db.one("SELECT 1 FROM images WHERE id='old1'")
+
+
+def test_taking_back_an_import_needs_a_login(client):
+    assert client.post("/api/discover/undo-import", json={"id": "x"}).status_code == 401
+
+
+def test_the_rejected_list_needs_a_login(client):
+    assert client.get("/api/discover/rejected").status_code == 401
+
+
+def test_kind_counts_follow_the_other_filters_but_not_the_kind(db):
+    cand(db, "Alpha", 5), cand(db, "Alpha", 6), cand(db, "Film", 5, kind="movie")
+    assert feed.feed(db)["by_kind"] == {"game": 2, "movie": 1}
+    assert feed.feed(db, kind="movie")["by_kind"] == {"game": 2, "movie": 1}
+    assert feed.feed(db, work="Alpha")["by_kind"] == {"game": 2}
+
+
 def test_restoring_needs_a_login(client, db):
     target(db, "Celeste")
     cid = cand(db, "Celeste", 10, status="rejected")
@@ -509,7 +592,7 @@ def test_a_database_from_before_the_feed_gets_the_new_column_and_keeps_its_rows(
     con.execute("INSERT INTO candidates(id, source, full_url, work_query, work_kind, found_at) VALUES ('wallhaven:old','wallhaven','https://x','Old','game','2026-01-01')")
     con.commit(); con.close()
     db = Database(path)
-    assert "dhash" in {r["name"] for r in db.all("PRAGMA table_info(candidates)")}
+    assert {"dhash", "decided_by"} <= {r["name"] for r in db.all("PRAGMA table_info(candidates)")}
     assert db.one("SELECT id, dhash FROM candidates")["id"] == "wallhaven:old"
     Database(path).close()      # opening it again is harmless
     assert db.all("SELECT name FROM sqlite_master WHERE name='targets'")
@@ -518,10 +601,13 @@ def test_a_database_from_before_the_feed_gets_the_new_column_and_keeps_its_rows(
 def test_the_backup_keeps_decisions_but_not_the_candidate_pool(owner, db, tmp_path):
     target(db, "A")
     cand(db, "A", 1, cid="wallhaven:new1")
-    cand(db, "A", 1, cid="wallhaven:rej1", status="rejected")
+    cand(db, "A", 1, cid="wallhaven:rej1")
+    owner.post("/api/discover/reject", json={"ids": ["wallhaven:rej1"], "auto": True})
     cand(db, "A", 1, cid="wallhaven:acc1", status="accepted")
     snap = backup.snapshot(owner.app.state.settings.data_dir / "afterimage.sqlite")
     assert [c["id"] for c in snap["candidates"]] == ["wallhaven:acc1", "wallhaven:rej1"], "undecided ones are found again by the scan"
+    assert all("decided_by" not in c for c in snap["candidates"]), "the public snapshot must not reveal scrolling behavior"
+    assert candidates(db)["wallhaven:rej1"]["decided_by"] == "auto"
 
 
 # ---- the image proxy (some hosts refuse browsers hotlinking from another site) -------------------------------

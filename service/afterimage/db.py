@@ -75,7 +75,8 @@ CREATE TABLE IF NOT EXISTS candidates (
   distance INTEGER,
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'accepted', 'rejected')),
   found_at TEXT NOT NULL,
-  decided_at TEXT
+  decided_at TEXT,
+  decided_by TEXT                    -- for a rejection: 'owner' pressed the button, 'auto' = looked at and scrolled past
 );
 CREATE TABLE IF NOT EXISTS targets (
   key TEXT PRIMARY KEY,              -- "<kind>:<normalised title>"
@@ -133,6 +134,8 @@ class Database:
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(candidates)")}
         if "dhash" not in cols:
             self._conn.execute("ALTER TABLE candidates ADD COLUMN dhash TEXT")
+        if "decided_by" not in cols:
+            self._conn.execute("ALTER TABLE candidates ADD COLUMN decided_by TEXT")
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:

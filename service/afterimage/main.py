@@ -29,12 +29,18 @@ class LoginBody(BaseModel):
     password: str
 
 
+class Suggestion(BaseModel):
+    confidence: str
+    note: str
+
+
 class EditBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     works: list[str] | None = None
     emotion: str | None = None
     personal: bool | None = None
     reviewed: bool | None = None
+    suggestion: Suggestion | None = None
     caption: str | None = None
 
 
@@ -63,6 +69,16 @@ class RejectManyBody(BaseModel):
     """Exactly the candidates the owner was looking at. Never "everything": what the scanner finds later stays undecided."""
     model_config = ConfigDict(extra="forbid")
     ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class RejectBody(RejectManyBody):
+    auto: bool = False      # looked at and scrolled past, not pressed
+
+
+class UndoImportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=64)
+    receipt: str = Field(min_length=1, max_length=64)
 
 
 class AcceptBody(BaseModel):
@@ -141,7 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limiter: auth.LoginLimiter = request.app.state.limiter
         who = auth.client_id(request)
         if limiter.blocked(who):
-            raise HTTPException(429, "too many attempts, try again later")
+            raise HTTPException(429, "too many attempts, try again later", headers={"Retry-After": str(limiter.wait(who))})
         if not s.admin_password_hash or not s.session_secret or not auth.verify_password(body.password, s.admin_password_hash):
             limiter.fail(who)
             raise HTTPException(401, "wrong password")
@@ -258,6 +274,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Pictures from every work in the owner's history, best first, never one work in a row."""
         return feed.feed(db_of(request), limit=limit, offset=offset, kind=kind, source=source, device=device, work=work, uncovered=uncovered)
 
+    @app.get("/api/discover/rejected", dependencies=owner)
+    def discover_rejected(request: Request, limit: int = Query(36, ge=1, le=100), offset: int = Query(0, ge=0),
+                          how: str | None = Query(None, pattern="^(auto|owner)$"), work: str | None = None):
+        return feed.rejected(db_of(request), limit=limit, offset=offset, how=how, work=work)
+
+    @app.post("/api/discover/undo-import", dependencies=owner)
+    def undo_import(body: UndoImportBody, request: Request):
+        try:
+            return discover.undo_import(request.app.state.discover, body.id, body.receipt)
+        except discover.ImportError_ as e:
+            raise HTTPException(404 if str(e) == "no such image" else 409, str(e)) from e
+
     SNIFF = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"RIFF", "image/webp"))
 
     @app.get("/api/discover/img", dependencies=owner)
@@ -308,20 +336,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def reject(candidate_id: str, request: Request):
         db = db_of(request)
         with db.tx() as c:
-            n = c.execute("UPDATE candidates SET status='rejected', decided_at=datetime('now') WHERE id=?", (candidate_id,)).rowcount
+            n = c.execute("UPDATE candidates SET status='rejected', decided_at=datetime('now'), decided_by='owner' WHERE id=?", (candidate_id,)).rowcount
         if not n:
             raise HTTPException(404, "no such candidate")
         return {"status": "rejected"}
 
     @app.post("/api/discover/reject", dependencies=owner)
-    def reject_many(body: RejectManyBody, request: Request):
+    def reject_many(body: RejectBody, request: Request):
         """Reject the listed candidates in one go. Only undecided ones change; accepted stay accepted, unknown ids are ignored."""
         db = db_of(request)
         ids = list(dict.fromkeys(body.ids))
         with db.tx() as c:
             n = c.execute(
-                f"UPDATE candidates SET status='rejected', decided_at=datetime('now') WHERE status='new' AND id IN ({','.join('?' * len(ids))})",
-                ids).rowcount
+                f"UPDATE candidates SET status='rejected', decided_at=datetime('now'), decided_by=? WHERE status='new' AND id IN ({','.join('?' * len(ids))})",
+                ["auto" if body.auto else "owner", *ids]).rowcount
         return {"rejected": n}
 
     @app.post("/api/discover/restore", dependencies=owner)
@@ -331,7 +359,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ids = list(dict.fromkeys(body.ids))
         with db.tx() as c:
             n = c.execute(
-                f"UPDATE candidates SET status='new', decided_at=NULL WHERE status='rejected' AND id IN ({','.join('?' * len(ids))})",
+                f"UPDATE candidates SET status='new', decided_at=NULL, decided_by=NULL WHERE status='rejected' AND id IN ({','.join('?' * len(ids))})",
                 ids).rowcount
         return {"restored": n}
 

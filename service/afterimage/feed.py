@@ -422,6 +422,7 @@ def feed(db: Database, *, limit: int = 36, offset: int = 0, kind: str | None = N
 
     cover_of = {q: sum(n for title, n in owned if phrase_match(title, q)) for q in {r["work_query"] for r in rows}}
     scored = []
+    by_kind: dict[str, int] = {}     # under every filter except the kind itself, so the kind buttons say what they would show
     for r in rows:
         if dup(r["dhash"]):
             continue
@@ -429,8 +430,10 @@ def feed(db: Database, *, limit: int = 36, offset: int = 0, kind: str | None = N
         cover = cover_of[r["work_query"]]
         w = (t["priority"] if t else 0.3) / (1 + 0.25 * cover)
         dev = "desktop" if (r["width"] or 1) >= (r["height"] or 0) else "phone"
-        if (kind and r["work_kind"] != kind) or (source and r["source"] != source) or (device and dev != device) \
-                or (work and r["work_query"] != work) or (uncovered and cover):
+        if (source and r["source"] != source) or (device and dev != device) or (work and r["work_query"] != work) or (uncovered and cover):
+            continue
+        by_kind[r["work_kind"]] = by_kind.get(r["work_kind"], 0) + 1
+        if kind and r["work_kind"] != kind:
             continue
         q = popularity(r) + (0.1 if (r["width"] or 0) >= 3840 else 0)
         scored.append({**r, "cover": cover, "device": dev, "_w": w, "_q": q})
@@ -445,11 +448,39 @@ def feed(db: Database, *, limit: int = 36, offset: int = 0, kind: str | None = N
     ordered = sorted(scored, key=lambda r: (-r["score"], r["id"]))
     page = ordered[offset: offset + limit]
     return {
-        "total": len(ordered), "offset": offset,
-        "items": [{
-            "id": r["id"], "source": r["source"], "source_url": r["source_url"], "thumb_url": r["thumb_url"],
-            "preview_url": r["preview_url"] or r["thumb_url"], "full_url": r["full_url"], "width": r["width"], "height": r["height"],
-            "favorites": r["favorites"], "artist": r["artist"], "label": r["reason"], "device": r["device"],
-            "work": r["work_query"], "kind": r["work_kind"], "have_wallpapers": r["cover"], "score": r["score"],
-        } for r in page],
+        "total": len(ordered), "offset": offset, "by_kind": by_kind,
+        "items": [{**_card(r, r["device"], r["cover"]), "score": r["score"]} for r in page],
+    }
+
+
+def _card(r: dict, device: str, cover: int) -> dict[str, Any]:
+    return {
+        "id": r["id"], "source": r["source"], "source_url": r["source_url"], "thumb_url": r["thumb_url"],
+        "preview_url": r["preview_url"] or r["thumb_url"], "full_url": r["full_url"], "width": r["width"], "height": r["height"],
+        "favorites": r["favorites"], "artist": r["artist"], "label": r["reason"], "device": device,
+        "work": r["work_query"], "kind": r["work_kind"], "have_wallpapers": cover,
+    }
+
+
+def rejected(db: Database, *, limit: int = 36, offset: int = 0, how: str | None = None, work: str | None = None) -> dict[str, Any]:
+    """What was turned down, latest first, so a mistake can be found again after the page was closed.
+
+    how: "auto" (looked at and scrolled past) or "owner" (pressed the button). Rejections from before this was
+    recorded are in neither, only in the full list."""
+    owned = coverage(db)
+    where, args = ["status='rejected'"], []
+    if work:
+        where.append("work_query=?"); args.append(work)
+    n = db.one(f"SELECT COUNT(*) n, COALESCE(SUM(decided_by='auto'),0) auto, COALESCE(SUM(decided_by='owner'),0) owner"
+               f" FROM candidates WHERE {' AND '.join(where)}", args)
+    if how:
+        where.append("decided_by=?"); args.append(how)
+    rows = [dict(r) for r in db.all(
+        f"SELECT * FROM candidates WHERE {' AND '.join(where)} ORDER BY decided_at DESC, id LIMIT ? OFFSET ?", [*args, limit, offset])]
+    works = db.all("SELECT work_query AS title, COUNT(*) n FROM candidates WHERE status='rejected' GROUP BY work_query ORDER BY n DESC, title")
+    return {
+        "total": n[how] if how else n["n"], "offset": offset, "counts": {"all": n["n"], "auto": n["auto"], "owner": n["owner"]},
+        "works": [{"title": w["title"], "count": w["n"]} for w in works],
+        "items": [_card(r, "desktop" if (r["width"] or 1) >= (r["height"] or 0) else "phone",
+                        sum(k for title, k in owned if phrase_match(title, r["work_query"]))) for r in rows],
     }

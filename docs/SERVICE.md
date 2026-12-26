@@ -9,13 +9,15 @@ FastAPI + SQLite（`service/afterimage`），前端是 Astro 建出來的靜態�
 - **登入**：<https://afterimage.skyhong.tw/login>。密碼在這台機器的 `~/.config/afterimage/admin-password`。
   登入後右上角會出現「發掘」「審核」「登出」。
 - **審核**：`/?review=1`。每次修改立刻存進伺服器，不用匯出。
-  `1`–`9` 設定情緒、`W` 輸入作品、`X` 清除作品、`M` 個人照片、`Enter` 確認並跳下一張、`N` 跳過、`←` `→` 前後移動。
+  按「開始審核」從第一張未審核的圖開始。`1`–`9` 設定情緒、`W` 輸入作品、`X` 清除作品、`M` 個人照片、`Enter` 確認並跳下一張、`N` 跳過、`←` `→` 前後移動。
 - **發掘**：`/discover` 一打開就是「推薦」：從你**所有看過的作品**（不是只有近期）找來的圖，跨作品混合、依你多可能想要排序，
-  往下捲會一直載入。每張可以 `✓ 加入` 或 `✗`；點圖開大圖，`A` 加入、`R` 不要、`← →` 切換。
+  往下捲會一直載入。每張可以「加入」或「不要」，按了都能復原；點圖開大圖，`A` 加入、`R` 不要、`← →` 切換、`F` 只看圖片。
+  和收藏很像的圖會並排給你看，按「仍然加入」才會存。
   可以按作品類型、來源、裝置篩選，或只看「還沒有桌布的作品」，點作品名稱只看那一部。
   頁面上方是掃描進度。
-  **看過的自動略過**（預設開，可關）：圖在畫面上停留約 0.8 秒、露出 6 成以上才算「看過」，之後被捲到畫面上方就自動標成不要；
-  快速滑過的不算。被略過的圖不會消失，只是變淡，按「救回來」就還原。「搜尋」分頁是手動查一部作品（含 TMDB 劇照預覽）。
+  **滑過就不要**（第一次打開時會問你要不要，之後記住；回答之前不會動任何圖）：圖載入後在畫面上停留約 0.8 秒、露出 6 成以上才算「看過」（沒載入成功的圖不算，也不會被標成不要），之後被捲到畫面上方就自動標成不要；
+  快速滑過的不算。決定過的圖都留在原位變淡，可以就地復原，底部也能一次把自動移走的全部復原。離開頁面之後，不要的圖都還能在「不要的」分頁找回，
+  可以分「滑過的」和「我按的」。剛加入、還沒審核的圖也能復原。「搜尋」分頁是手動查一部作品（含 TMDB 劇照預覽）。
 
 ## 資料在哪
 
@@ -79,6 +81,7 @@ Pixiv 沒有公開 API，沒有接。每個來源失敗時只會在那一區顯�
 每天 04:30（台北時間）伺服器把資料推到**這個 repo 的 `backup` 分支**（公開）：
 
 - `snapshot.json`：作品、圖片、作品順序、相似圖、候選、編輯紀錄，可讀的 JSON，沒有時間戳，所以沒變更就不會產生 commit。
+- 公開快照保留候選的決定結果，省略 `decided_by`。從公開快照還原後，舊的拒絕只會列在「全部」。伺服器本機的 SQLite 備份保留分類。
 - `originals/`：所有**沒有標為個人照片**的原圖。已經在 `main` 裡的 282 張不會重複上傳（git 依內容去重）。
 - **個人照片不推**：快照裡只剩 `{id, personal}`，檔案只留在伺服器。之後才把某張標成個人，它會從分支最新內容移除，但仍留在 git 歷史裡。
 - 縮圖和預覽不備份，還原時重新產生。
@@ -129,7 +132,7 @@ uv run --directory service python -m afterimage.backup restore --repo /tmp/resto
 
 🔒 `PATCH /api/images/<id>`、`POST /api/works`、`POST /api/works/<id>/resolve-links`、
 `GET /api/discover/search`、`POST /api/discover/import`、`GET /api/discover/gaps`、
-`GET /api/discover/feed`（`limit` `offset` `kind` `source` `device` `work` `uncovered`）、`GET /api/discover/progress`、
+`GET /api/discover/feed`（`limit` `offset` `kind` `source` `device` `work` `uncovered`；`by_kind` 是套用其他篩選後各類型的張數）、`GET /api/discover/rejected`（標成不要的，最近的在前；`how=auto|owner` `work`）、`POST /api/discover/undo-import`（body `{"id": ..., "receipt": ...}`，需附上這次匯入回傳的憑證才能收回圖片和檔案，服務重啟後失效；審核或改過的、原本就在收藏裡的會拒絕）、`GET /api/discover/progress`、
 `POST /api/discover/run`（`?refresh=true` 叫掃描器立刻醒來並重讀歷史）、`GET /api/discover/img?u=`、
 `POST /api/discover/feed/<id>/accept|reject`、`POST /api/discover/restore`（還原被略過的，同樣只動你列出的已拒絕項）、`POST /api/discover/reject`（body `{"ids": [...]}`，一次最多 500 個，
 只會把你列出的、還沒決定的標成不要；頁面上的「看過的 N 張全部不要」按鈕用它）、`GET /api/admin/backup`。

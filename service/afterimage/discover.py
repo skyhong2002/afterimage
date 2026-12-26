@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import logging
+import secrets
 import threading
 from urllib.parse import urlparse
 from dataclasses import dataclass, field
@@ -48,6 +49,8 @@ class State:
     db: Database
     http: httpx.AsyncClient
     hash_cache: dict[str, str | None] = field(default_factory=dict)
+    # Only the caller that actually imported the picture gets a receipt. Never persist it in backups.
+    undo_receipts: dict[str, str] = field(default_factory=dict)
 
 
 def make_client() -> httpx.AsyncClient:
@@ -212,7 +215,8 @@ def _ingest(st: State, data: bytes, *, source: str, source_url: str | None, sour
              len(data), json.dumps(info["palette"]), info["dhash"], source_url, source, source_ref, artist, stamp, stamp))
         if work_id:
             c.execute("INSERT OR IGNORE INTO image_works(image_id, work_id) VALUES (?,?)", (image_id, work_id))
-    return {"status": "imported", "id": image_id, "width": info["width"], "height": info["height"], "device": info["device"]}
+    receipt = st.undo_receipts[image_id] = secrets.token_urlsafe()
+    return {"status": "imported", "id": image_id, "receipt": receipt, "width": info["width"], "height": info["height"], "device": info["device"]}
 
 
 async def import_image(st: State, *, url: str, source: str, source_url: str | None = None, source_ref: str | None = None,
@@ -228,6 +232,28 @@ async def import_image(st: State, *, url: str, source: str, source_url: str | No
     return await asyncio.to_thread(
         ingest, st, data, source=source, source_url=source_url, source_ref=source_ref,
         artist=artist, work_id=work_id, caption=caption, force=force)
+
+
+def undo_import(st: State, image_id: str, receipt: str) -> dict[str, Any]:
+    """Take back a picture that was just imported: the row, its files, and the candidate goes back to undecided.
+
+    Only while nobody has reviewed or edited it, so this can never delete a picture the owner has worked on
+    or one that was in the collection before."""
+    with _INGEST_LOCK:
+        with st.db.tx() as c:       # checked and deleted in one transaction, so an edit cannot slip in between
+            row = c.execute("SELECT * FROM images WHERE id=?", (image_id,)).fetchone()
+            if not row:
+                raise ImportError_("no such image")
+            if st.undo_receipts.get(image_id) != receipt:
+                raise ImportError_("this import can no longer be undone")
+            if row["origin"] != "imported" or row["reviewed"] or c.execute("SELECT 1 FROM edits WHERE image_id=?", (image_id,)).fetchone():
+                raise ImportError_("this picture has been reviewed or edited and cannot be taken back")
+            c.execute("DELETE FROM images WHERE id=?", (image_id,))
+            c.execute("UPDATE candidates SET status='new', decided_at=NULL, decided_by=NULL WHERE id=? AND status='accepted'", (row["source_ref"],))
+        del st.undo_receipts[image_id]
+        for f in (st.settings.originals_dir / row["original"], st.settings.thumbs_dir / f"{image_id}.avif", st.settings.view_dir / f"{image_id}.avif"):
+            f.unlink(missing_ok=True)
+    return {"status": "undone", "id": image_id}
 
 
 # ---- gaps and batch discovery ---------------------------------------------------

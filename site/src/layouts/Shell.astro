@@ -1,0 +1,64 @@
+---
+import '../styles/base.css';
+interface Props { title: string; page: 'gallery' | 'discover' | 'login' | 'missing'; description?: string; index?: boolean; tmdb?: boolean }
+const { title, page, description, index = false, tmdb = false } = Astro.props;
+const places = [
+  { key: 'gallery', href: '/', label: '畫廊', icon: 'M4 5h7v6H4zM13 5h7v9h-7zM4 13h7v6H4zM13 16h7v3h-7z' },
+  { key: 'discover', href: '/discover', label: '發掘', icon: 'M12 3l2.2 6.3L20.5 12l-6.3 2.7L12 21l-2.2-6.3L3.5 12l6.3-2.7z' },
+  { key: 'review', href: '/?review=1', label: '審核', icon: 'M4 12.5l5 5L20 6.5' },
+];
+---
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    {!index && <meta name="robots" content="noindex" />}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#0b0b0e" />
+    <title>{title}</title>
+    {description && <meta name="description" content={description} />}
+    <noscript><style>main, .tmdb { display: none !important; }</style></noscript>
+  </head>
+  <body data-page={page}>
+    <a class="skip" href="#content">跳到內容</a>
+    <header class="top">
+      <a class="brand" href="/" aria-label="afterimage 殘影，回畫廊"><img src="/favicon.svg" alt="" width="28" height="28" /><b>afterimage</b><span>殘影</span></a>
+      {page !== 'login' && (
+        <nav class="places" aria-label="主要頁面" hidden>
+          {places.map((p) => (
+            <a href={p.href} data-place={p.key}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={p.icon} /></svg>{p.label}</a>
+          ))}
+        </nav>
+      )}
+      <slot name="top" />
+      {page !== 'login' && <div class="account"><a id="signin" href="/login" hidden>登入</a><button id="signout" type="button" hidden>登出</button></div>}
+    </header>
+    <slot />
+    {tmdb && (
+      <footer class="tmdb">
+        <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer"><img src="/tmdb-logo.svg" alt="TMDB" /></a>
+        <p>This website uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.</p>
+      </footer>
+    )}
+    <div id="toast" role="status" hidden></div>
+    <noscript><p class="noscript">這個網站要開啟 JavaScript 才能顯示收藏。</p></noscript>
+  </body>
+</html>
+
+<script>
+  import { $, api, explain, expired, isOwner, toast } from '../lib/ui';
+  const page = document.body.dataset.page!;
+  if (page !== 'login') isOwner().then((owner) => {
+    document.body.classList.toggle('owner', owner);
+    document.querySelector<HTMLElement>('.places')!.hidden = !owner;
+    $('signin').hidden = owner;
+    $('signout').hidden = !owner;
+    const here = page === 'gallery' && new URLSearchParams(location.search).get('review') === '1' ? 'review' : page;
+    document.querySelector(`.places a[data-place="${here}"]`)?.setAttribute('aria-current', 'page');
+    $('signout').addEventListener('click', async () => {
+      try { await api('/api/logout', 'POST'); location.assign('/'); } catch (e) { if (!expired(e)) toast(`沒有登出：${explain(e)}`, { tone: 'bad' }); }
+    });
+  });
+</script>
