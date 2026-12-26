@@ -509,22 +509,36 @@ def test_an_import_can_be_taken_back_until_it_is_edited(owner, web, db):
         c.execute("UPDATE candidates SET full_url='https://w.wallhaven.cc/full/a.png' WHERE id=?", (cid,))
     web.images["https://w.wallhaven.cc/full/a.png"] = encode(picture(77))
     s = owner.app.state.settings
-    take = lambda: owner.post(f"/api/discover/feed/{cid}/accept", json={}).json()["id"]
-    img = take()
+    take = lambda: owner.post(f"/api/discover/feed/{cid}/accept", json={}).json()
+    result = take()
+    img = result["id"]
+    undo = {"id": img, "receipt": result["receipt"]}
     files = lambda: [f for d in (s.originals_dir, s.thumbs_dir, s.view_dir) for f in d.glob(f"{img}*")]
     assert len(files()) == 3
-    assert owner.post("/api/discover/undo-import", json={"id": img}).json()["status"] == "undone"
+    assert owner.post("/api/discover/undo-import", json=undo).json()["status"] == "undone"
     assert files() == [] and candidates(db)[cid]["status"] == "new"
-    assert owner.post("/api/discover/undo-import", json={"id": img}).status_code == 404
-    take()
+    assert owner.post("/api/discover/undo-import", json=undo).status_code == 404
+    again = take()
+    assert owner.post("/api/discover/undo-import", json=undo).status_code == 409, "a stale receipt cannot delete a reimport"
+    undo["receipt"] = again["receipt"]
     owner.patch(f"/api/images/{img}", json={"emotion": "joy"})
-    assert owner.post("/api/discover/undo-import", json={"id": img}).status_code == 409
+    assert owner.post("/api/discover/undo-import", json=undo).status_code == 409
     assert len(files()) == 3, "a picture the owner has worked on is never deleted"
+
+
+def test_an_older_unreviewed_import_cannot_be_taken_back_by_id(owner, db):
+    add_image(owner, "older")
+    with db.tx() as c:
+        c.execute("UPDATE images SET origin='imported', added_at='2022-01-01' WHERE id='older'")
+    for body in ({"id": "older"}, {"id": "older", "receipt": "wrong"}):
+        assert owner.post("/api/discover/undo-import", json=body).status_code in (409, 422)
+    assert db.one("SELECT 1 FROM images WHERE id='older'")
+    assert (owner.app.state.settings.originals_dir / "older.png").is_file()
 
 
 def test_a_picture_from_the_original_collection_cannot_be_taken_back(owner, client, db):
     add_image(client, "old1")
-    assert owner.post("/api/discover/undo-import", json={"id": "old1"}).status_code == 409
+    assert owner.post("/api/discover/undo-import", json={"id": "old1", "receipt": "wrong"}).status_code == 409
     assert db.one("SELECT 1 FROM images WHERE id='old1'")
 
 

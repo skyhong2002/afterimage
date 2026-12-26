@@ -217,7 +217,7 @@ import Shell from '../layouts/Shell.astro';
   #sweep { margin-left: auto; } .state #sweep { margin-inline: auto; } #moved { font-variant-numeric: tabular-nums; } #undo-moved { color: var(--joy); padding-inline: 8px; }
   body:has(#sweep-bar:not([hidden])) > #toast { --toast-lift: calc(var(--tabs) + 52px); }
   .chip small:empty { display: none; }
-  #content:has(#feed-status .state.bad) #progress { display: none; } /* the message below says it, with the same button */
+  #content:has(#feed-status .scan-error) #progress { display: none; } /* the message below says it, with the same button */
   #rejected-tools { margin-bottom: 12px; } #r-how small { color: var(--dim); font-variant-numeric: tabular-nums; } #r-work { flex: 0 1 16em; min-width: 8em; }
   #toast { flex-wrap: wrap; overflow-wrap: anywhere; }
   #toast a { text-underline-offset: 3px; }

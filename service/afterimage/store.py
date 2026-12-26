@@ -99,9 +99,11 @@ def update_image(db: Database, image_id: str, changes: dict[str, Any], actor: st
         raise EditError("no such image")
     if not changes:
         raise EditError("nothing to change")
-    unknown = set(changes) - {"works", "emotion", "personal", "reviewed", "caption"}
+    unknown = set(changes) - {"works", "emotion", "personal", "reviewed", "caption", "suggestion"}
     if unknown:
         raise EditError(f"cannot edit: {sorted(unknown)}")
+    if "suggestion" in changes and changes.get("reviewed") is not False:
+        raise EditError("only an unreviewed image can have a suggestion")
     if "emotion" in changes and changes["emotion"] not in EMOTIONS | {None, ""}:
         raise EditError(f"unknown emotion {changes['emotion']!r}")
     if "works" in changes:
@@ -130,6 +132,9 @@ def update_image(db: Database, image_id: str, changes: dict[str, Any], actor: st
         c.execute("UPDATE images SET reviewed=?, updated_at=? WHERE id=?", (int(bool(reviewed)), now(), image_id))
         if reviewed:
             c.execute("UPDATE images SET confidence=NULL, note=NULL WHERE id=?", (image_id,))
+        elif suggestion := changes.get("suggestion"):
+            c.execute("UPDATE images SET confidence=?, note=? WHERE id=?",
+                      (suggestion["confidence"] or None, suggestion["note"] or None, image_id))
         after = _editable(db, image_id)
         c.execute("INSERT INTO edits(image_id, at, actor, before, after) VALUES (?,?,?,?,?)",
                   (image_id, now(), actor, json.dumps(before), json.dumps(after)))

@@ -132,7 +132,7 @@ uv run --directory service python -m afterimage.backup restore --repo /tmp/resto
 
 🔒 `PATCH /api/images/<id>`、`POST /api/works`、`POST /api/works/<id>/resolve-links`、
 `GET /api/discover/search`、`POST /api/discover/import`、`GET /api/discover/gaps`、
-`GET /api/discover/feed`（`limit` `offset` `kind` `source` `device` `work` `uncovered`；`by_kind` 是套用其他篩選後各類型的張數）、`GET /api/discover/rejected`（標成不要的，最近的在前；`how=auto|owner` `work`）、`POST /api/discover/undo-import`（body `{"id": ...}`，收回剛匯入的圖和檔案；審核或改過的、原本就在收藏裡的會拒絕）、`GET /api/discover/progress`、
+`GET /api/discover/feed`（`limit` `offset` `kind` `source` `device` `work` `uncovered`；`by_kind` 是套用其他篩選後各類型的張數）、`GET /api/discover/rejected`（標成不要的，最近的在前；`how=auto|owner` `work`）、`POST /api/discover/undo-import`（body `{"id": ..., "receipt": ...}`，需附上這次匯入回傳的憑證才能收回圖片和檔案，服務重啟後失效；審核或改過的、原本就在收藏裡的會拒絕）、`GET /api/discover/progress`、
 `POST /api/discover/run`（`?refresh=true` 叫掃描器立刻醒來並重讀歷史）、`GET /api/discover/img?u=`、
 `POST /api/discover/feed/<id>/accept|reject`、`POST /api/discover/restore`（還原被略過的，同樣只動你列出的已拒絕項）、`POST /api/discover/reject`（body `{"ids": [...]}`，一次最多 500 個，
 只會把你列出的、還沒決定的標成不要；頁面上的「看過的 N 張全部不要」按鈕用它）、`GET /api/admin/backup`。

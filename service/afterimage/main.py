@@ -29,12 +29,18 @@ class LoginBody(BaseModel):
     password: str
 
 
+class Suggestion(BaseModel):
+    confidence: str
+    note: str
+
+
 class EditBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     works: list[str] | None = None
     emotion: str | None = None
     personal: bool | None = None
     reviewed: bool | None = None
+    suggestion: Suggestion | None = None
     caption: str | None = None
 
 
@@ -72,6 +78,7 @@ class RejectBody(RejectManyBody):
 class UndoImportBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(min_length=1, max_length=64)
+    receipt: str = Field(min_length=1, max_length=64)
 
 
 class AcceptBody(BaseModel):
@@ -275,7 +282,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/discover/undo-import", dependencies=owner)
     def undo_import(body: UndoImportBody, request: Request):
         try:
-            return discover.undo_import(request.app.state.discover, body.id)
+            return discover.undo_import(request.app.state.discover, body.id, body.receipt)
         except discover.ImportError_ as e:
             raise HTTPException(404 if str(e) == "no such image" else 409, str(e)) from e
 

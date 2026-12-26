@@ -7,7 +7,7 @@ type Picture = {
 type Candidate = Picture & { work: string; kind: string; have_wallpapers?: number };
 type Tab = 'feed' | 'search' | 'rejected';
 type Near = { id: string; distance: number };
-type ImportResult = { status: 'imported' | 'exists'; id: string } | { status: 'duplicate'; nearest: Near };
+type ImportResult = { status: 'imported'; id: string; receipt: string } | { status: 'exists'; id: string } | { status: 'duplicate'; nearest: Near };
 type Progress = {
   running: boolean; works_total: number; works_scanned: number; candidates: number;
   current: string | null; error: string | null; last_refresh: string | null; eta_minutes: number | null;
@@ -101,13 +101,13 @@ function count() {
 type Decision = 'accept' | 'reject' | 'restore';
 type Card = {
   c: Candidate; view: Tab; query?: Query; node: HTMLElement; note: HTMLElement;
-  yes: HTMLButtonElement; no?: HTMLButtonElement; previewOnly: boolean; imported?: string; undoable?: boolean;
+  yes: HTMLButtonElement; no?: HTMLButtonElement; previewOnly: boolean; imported?: string; receipt?: string;
   settled?: Outcome; adding?: boolean; appeared?: boolean; coveredBy?: string; near?: Near; force: boolean; failure?: { action: Decision; message: string; gone?: boolean };
 };
 // A decided card stays where it is, dimmed, with its own way back. Nothing moves, so the next picture is where the eye left it.
-type Outcome = 'skipped' | 'rejected' | 'accepted' | 'restored' | 'covered';
+type Outcome = 'skipped' | 'rejected' | 'accepted' | 'restored' | 'covered' | 'manual';
 const OUTCOME: Record<Outcome, string> = {
-  skipped: '滑過，不要了', rejected: '不要了', accepted: '已加入', restored: '已復原', covered: '這部作品有桌布了',
+  skipped: '滑過，不要了', rejected: '不要了', accepted: '已加入', restored: '已復原', covered: '這部作品有桌布了', manual: '已移到「我按的」',
 };
 const cards = new Map<string, Card>();
 const rejected = new Map<string, Card>();
@@ -209,7 +209,7 @@ function renderDecision(card: Card) {
     note.replaceChildren();
     if (imported) {
       note.append(el('a', { href: collection(imported) }, '在畫廊查看'));
-      if (card.undoable) note.append(el('button', { type: 'button', className: 'btn quiet', 'aria-label': `復原「${c.work}」`, onclick: () => undo(card) }, '復原'));
+      if (card.receipt) note.append(el('button', { type: 'button', className: 'btn quiet', 'aria-label': `復原「${c.work}」`, onclick: () => undo(card) }, '復原'));
     }
     else if (near) {
       if (note === card.note) note.append(match(near));
@@ -327,6 +327,7 @@ function updateFeed() {
   const status = $('feed-status');
   if (feedError || exhausted) {
     const state = feedState();
+    if (!feedError && state.classList.contains('bad')) state.classList.add('scan-error');
     if (status.querySelector('h2')?.textContent !== state.querySelector('h2')!.textContent || feedError) {
       status.replaceChildren(state);
       if (tabName === 'feed' && !grid.childElementCount && !feedError && !state.classList.contains('bad')) $('feed-notice').textContent = state.querySelector('h2')!.textContent;
@@ -400,7 +401,12 @@ function sameWork(a: string, b: string) {
   return !!short && (short === long || (short.length >= 5 && ` ${long} `.includes(` ${short} `)));
 }
 /** With 只看還沒有桌布的作品 on, an import takes the other pictures of that work out of the list: dimmed in place, not rejected. */
+const imports = new Map<string, string>();
+function coveringImport(title: string) {
+  return [...imports].find(([, work]) => sameWork(work, title))?.[0];
+}
 function coverWork(title: string, by: string) {
+  imports.set(by, title);
   if (!input('f-uncovered').checked) return;
   for (const card of live()) {
     if (card.c.id === by || busy.has(card.c.id) || !sameWork(card.c.work, title)) continue;
@@ -412,10 +418,11 @@ function coverWork(title: string, by: string) {
 }
 /** The import was taken back: its pictures return, unless another import of the same work is still there. */
 function uncoverWork(by: string) {
+  imports.delete(by);
   for (const card of cards.values()) {
     if (card.coveredBy !== by) continue;
-    const other = [...cards.values()].find(x => x.settled === 'accepted' && x.c.id !== by && sameWork(x.c.work, card.c.work));
-    if (other) { card.coveredBy = other.c.id; continue; }
+    const other = coveringImport(card.c.work);
+    if (other) { card.coveredBy = other; continue; }
     unsettle(card);
     countFeed(card.c, 1);
   }
@@ -500,7 +507,7 @@ function scanning() {
 }
 const compact = matchMedia('(max-width: 1120px)');
 function placeProgress() {
-  const host = compact.matches && !$('feed-tools').hidden && !$('progress-text').classList.contains('error') ? $('filters') : $('subtitle').closest('.discover-head')!;
+  const host = compact.matches && !feedError && !$('feed-tools').hidden && !$('progress-text').classList.contains('error') ? $('filters') : $('subtitle').closest('.discover-head')!;
   if ($('progress').parentElement !== host) host.append($('progress'));
 }
 compact.onchange = placeProgress;
@@ -652,11 +659,13 @@ $('undo-moved').onclick = () => restore(moved());
 // Rejected pictures have their own offset. A restore removes one server row,
 // so the next page starts at the number of cards still in this grid.
 let rejectedHow = '', rejectedTotal = 0;
+let rejectedRun: Promise<void> | undefined;
 let rejectedVersion = 0, rejectedLoading = false, rejectedDone = false, rejectedError = '';
 const rejectedGrid = $('rejected-grid');
 const rejectedStatus = $('rejected-status');
 function resetRejected() {
   rejectedVersion++;
+  rejectedRun = undefined;
   rejectedLoading = rejectedDone = false;
   rejectedError = '';
   for (const node of rejectedGrid.children) masonry.unobserve(node);
@@ -664,7 +673,14 @@ function resetRejected() {
   rejected.clear();
   moreRejected();
 }
-async function moreRejected(): Promise<void> {
+function moreRejected(): Promise<void> {
+  if (rejectedRun) return rejectedRun;
+  const version = rejectedVersion;
+  return rejectedRun = loadRejectedPage().finally(() => {
+    if (version === rejectedVersion) rejectedRun = undefined;
+  });
+}
+async function loadRejectedPage(): Promise<void> {
   if (tabName !== 'rejected' || rejectedLoading || rejectedDone || rejectedError) return;
   const version = rejectedVersion;
   const offset = live(rejected).length;
@@ -679,7 +695,7 @@ async function moreRejected(): Promise<void> {
     const page = await api<RejectedPage>(`/api/discover/rejected?${params}`);
     if (version !== rejectedVersion) return;
     rejectedLoading = false;
-    if (offset !== live(rejected).length) return void moreRejected();
+    if (offset !== live(rejected).length) return loadRejectedPage();
     rejectedTotal = page.total;
     drawRejectedTools(page.counts, page.works);
     let added = 0;
@@ -703,7 +719,7 @@ async function moreRejected(): Promise<void> {
   }
 }
 /** After a decision in this list: numbers, works and the end of the list as the server has them now. */
-async function syncRejected(delta: 1 | -1) {
+async function syncRejected(delta: 1 | 0 | -1) {
   const version = rejectedVersion;
   rejectedTotal = Math.max(0, rejectedTotal + delta);
   updatePosition();
@@ -758,7 +774,7 @@ function settle(card: Card, how: Outcome) {
   const bar = el('div', { className: 'outcome' }, el('span', { role: 'status' }, OUTCOME[how]));
   if (how === 'accepted') bar.append(el('a', { href: collection(card.imported!) }, '在畫廊查看'));
   const again = how === 'restored' ? '再次不要' : '復原';   // the way back from a restore is a rejection: it has to say so
-  if (how !== 'covered' && (how !== 'accepted' || card.undoable)) {
+  if (how !== 'covered' && (how !== 'accepted' || card.receipt)) {
     bar.append(el('button', { className: 'btn rescue', type: 'button', 'aria-label': `${again}「${card.c.work}」`, onclick: () => undo(card) }, again));
   }
   card.node.append(bar);
@@ -772,7 +788,7 @@ function unsettle(card: Card) {
   if (!card.settled) return;
   const focused = card.node.contains(document.activeElement);
   card.node.classList.remove('settled', card.settled);
-  card.settled = card.imported = card.coveredBy = undefined;
+  card.settled = card.imported = card.receipt = card.coveredBy = undefined;
   card.node.querySelector('.outcome')?.remove();
   for (const child of card.node.children) (child as HTMLElement).inert = false;
   renderDecision(card);
@@ -787,7 +803,16 @@ function backToFeed(c: Candidate) {
   batches.delete(c.id);
   const shown = cards.get(c.id);
   if (!shown) feedStale = true;
-  else if (shown.settled) { unsettle(shown); adjustProgress(c, 1); }
+  else if (shown.settled) {
+    unsettle(shown);
+    adjustProgress(c, 1);
+    const by = input('f-uncovered').checked && coveringImport(shown.c.work);
+    if (by) {
+      shown.coveredBy = by;
+      settle(shown, 'covered');
+      countFeed(c, -1);
+    }
+  }
 }
 function refreshLists() {
   count();
@@ -813,8 +838,10 @@ async function restore(list: Card[]) {
         unlock(card.c);
         backToFeed(card.c);
         if (card.view === 'rejected') {
+          const manual = card.settled === 'manual';
+          if (manual) unsettle(card);
           settle(card, 'restored');
-          syncRejected(-1);
+          syncRejected(manual ? 0 : -1);
           if (current === card) await moveOn(card);
         }
       }
@@ -837,9 +864,17 @@ async function rejectAgain(card: Card) {
   try {
     await api('/api/discover/reject', 'POST', { ids: [c.id] });
     unsettle(card);
-    syncRejected(1);
+    // An explicit rejection now belongs to 我按的, even if this was originally a scroll.
+    if (rejectedHow === 'auto') settle(card, 'manual');
+    syncRejected(rejectedHow === 'auto' ? 0 : 1);
     const shown = cards.get(c.id);
-    if (shown) { settle(shown, 'rejected'); adjustProgress(c, -1); }
+    if (shown) {
+      const covered = shown.settled === 'covered';
+      if (covered) unsettle(shown);
+      settle(shown, 'rejected');
+      if (covered) countFeed(c, 1);
+      adjustProgress(c, -1);
+    }
   } catch (e) {
     if (!expired(e)) toast(`沒有再次標成「不要」：${explain(e)}`, { tone: 'bad', action: { label: '再試一次', run: () => rejectAgain(card) } });
   } finally { unlock(c); refreshLists(); }
@@ -847,17 +882,17 @@ async function rejectAgain(card: Card) {
 
 async function undoImport(card: Card) {
   const { c, imported } = card;
-  if (busy.has(c.id) || !imported) return;
+  if (busy.has(c.id) || !imported || !card.receipt) return;
   busy.add(c.id);
   try {
-    await api('/api/discover/undo-import', 'POST', { id: imported });
+    await api('/api/discover/undo-import', 'POST', { id: imported, receipt: card.receipt });
     for (const other of [card, ...(searchCards.get(c.source) ?? [])]) {
       if (other.imported !== imported) continue;
-      other.imported = other.undoable = undefined;
+      other.imported = other.receipt = undefined;
       if (!other.settled) renderDecision(other);
     }
-    backToFeed(c);
     uncoverWork(c.id);
+    backToFeed(c);
   } catch (e) {
     if (!expired(e)) toast(`沒有復原：${explain(e)}`, { tone: 'bad' });
   } finally { unlock(c); refreshLists(); }
@@ -926,10 +961,17 @@ async function decide(card: Card, action: 'accept' | 'reject') {
       return;
     }
     if (result) {
-      const undoable = result.status === 'imported';
-      if (undoable) visit.added.add(c.id);
+      const receipt = result.status === 'imported' ? result.receipt : undefined;
+      if (receipt) visit.added.add(c.id);
+      const shown = cards.get(c.id);
+      if (query && shown && !shown.settled) {
+        shown.imported = result.id;
+        shown.receipt = receipt;
+        settle(shown, 'accepted');
+        adjustProgress(shown.c, -1);
+      }
       for (const other of [card, ...(searchCards.get(c.source) ?? [])]) {
-        if (other.c.id === c.id) Object.assign(other, { imported: result.id, undoable, near: undefined, failure: undefined });
+        if (other.c.id === c.id) Object.assign(other, { imported: result.id, receipt, near: undefined, failure: undefined });
       }
     } else visit.rejected.add(c.id);
     if (query) {
@@ -942,7 +984,7 @@ async function decide(card: Card, action: 'accept' | 'reject') {
     if (current === card) {
       await moveOn(card);
       // The card with its own way back is behind the viewer, so here the message has to offer it.
-      toast(`「${c.work}」${OUTCOME[result ? 'accepted' : 'rejected']}`, { ms: 6000, action: card.undoable || !result ? { label: '復原', run: () => undo(card) } : undefined });
+      toast(`「${c.work}」${OUTCOME[result ? 'accepted' : 'rejected']}`, { ms: 6000, action: card.receipt || !result ? { label: '復原', run: () => undo(card) } : undefined });
     }
   } catch (e) {
     if (expired(e)) return;

@@ -46,6 +46,7 @@ const REASONS: [RegExp, string][] = [
   [/too large|larger than|exceeds/i, '檔案太大'],
   [/not a usable image|unsupported format|did not return an image/i, '來源給的不是圖片'],
   [/cannot be taken back/, '這張已經審核或改過，請到畫廊處理'],
+  [/import can no longer be undone/, '這次加入已無法復原，圖片仍在畫廊'],
   [/host not allowed/, '這個圖片網址不在允許的來源裡'],
   [/every source failed|download failed|HTTP \d+|Error/, '來源暫時無法使用'],
 ];

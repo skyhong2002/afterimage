@@ -140,6 +140,17 @@ def test_a_review_edit_updates_the_image_clears_the_ai_note_and_is_logged(owner,
     assert len(log) == 1 and '"joy"' in log[0]["before"] and '"anger"' in log[0]["after"]
 
 
+def test_undo_review_restores_the_suggestion_together_with_the_work(owner, db):
+    add_image(owner, "aaa", works=["w1"], confidence="l")
+    with db.tx() as c:
+        c.execute("UPDATE images SET note='check title' WHERE id='aaa'")
+    assert owner.patch("/api/images/aaa", json={"works": []}).is_success
+    undo = {"works": ["w1"], "reviewed": False, "suggestion": {"confidence": "l", "note": "check title"}}
+    assert owner.patch("/api/images/aaa", json=undo).is_success
+    item = owner.get("/api/catalog").json()["items"][0]
+    assert (item["works"], item["reviewed"], item["confidence"], item["note"]) == (["w1"], False, "l", "check title")
+
+
 @pytest.mark.parametrize("body,status", [
     ({"emotion": "rage"}, 422), ({"works": ["no-such-work"]}, 422), ({"works": "w1"}, 422),
     ({"caption": "  "}, 422), ({"width": 5}, 422), ({}, 422)])

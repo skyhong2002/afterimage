@@ -421,7 +421,6 @@ function retrySave(edit: Edit) {
   if (newest.has(it.id) || saved.get(it.id) !== base) { toast('這張後來又改過，沒有套用舊的修改'); return; }
   Object.assign(it, snap({ ...it, ...want }));
   touch(it, want.reviewed);
-  if (current !== it && box.open) go(it, 'step');
 }
 
 function refresh(it: Item) {
@@ -440,7 +439,9 @@ function touch(it: Item, reviewed = true) {
   refresh(it);
   drawSaving(it);
   saving = saving
-    .then(() => api(`/api/images/${it.id}`, 'PATCH', want))
+    .then(() => api(`/api/images/${it.id}`, 'PATCH', want.reviewed ? want : {
+      ...want, suggestion: { confidence: it.confidence, note: it.note },
+    }))
     .then(() => {
       saved.set(it.id, want); unsaved--;
       if (newest.get(it.id) === want) newest.delete(it.id);
