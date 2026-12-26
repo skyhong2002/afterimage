@@ -709,7 +709,8 @@ async function loadRejectedPage(): Promise<void> {
     rejectedDone = offset + page.items.length >= page.total || !added;
     rejectedStatus.replaceChildren();
     if (tabName === 'rejected') $('feed-notice').textContent = page.total ? `不要的圖片共 ${page.total} 張` : '沒有不要的圖片';
-    updateRejected();
+    // Check the sentinel after moreRejected has released the completed page request.
+    setTimeout(updateRejected);
   } catch (e) {
     if (version !== rejectedVersion || expired(e)) return;
     rejectedLoading = false;
@@ -892,7 +893,10 @@ async function undoImport(card: Card) {
       if (!other.settled) renderDecision(other);
     }
     uncoverWork(c.id);
-    backToFeed(c);
+    // Search imports leave a previous rejection intact on the server.
+    const shown = cards.get(c.id);
+    if (shown?.settled === 'rejected' || shown?.settled === 'skipped') visit.added.delete(c.id);
+    else backToFeed(shown?.c ?? c);
   } catch (e) {
     if (!expired(e)) toast(`沒有復原：${explain(e)}`, { tone: 'bad' });
   } finally { unlock(c); refreshLists(); }
@@ -964,11 +968,13 @@ async function decide(card: Card, action: 'accept' | 'reject') {
       const receipt = result.status === 'imported' ? result.receipt : undefined;
       if (receipt) visit.added.add(c.id);
       const shown = cards.get(c.id);
-      if (query && shown && !shown.settled) {
+      if (query && shown && (!shown.settled || shown.settled === 'covered')) {
+        const covered = shown.settled === 'covered';
+        if (covered) unsettle(shown);
         shown.imported = result.id;
         shown.receipt = receipt;
         settle(shown, 'accepted');
-        adjustProgress(shown.c, -1);
+        if (!covered) adjustProgress(shown.c, -1);
       }
       for (const other of [card, ...(searchCards.get(c.source) ?? [])]) {
         if (other.c.id === c.id) Object.assign(other, { imported: result.id, receipt, near: undefined, failure: undefined });
