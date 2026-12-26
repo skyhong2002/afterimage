@@ -283,6 +283,7 @@ function show(it: Item) {
   $('lb-trail').replaceChildren(...trail.map((r, i) => el('button', { type: 'button', title: r.caption, 'aria-label': `回到：${r.caption}`, onclick: () => { if (!leaveNewWork()) return; trail = trail.slice(0, i); wandering = i > 0; show(r); } }, el('img', { alt: '', src: `/thumbs/${r.id}.avif` }))));
 
   renderReview(it);
+  if (fresh) restoreDraft(it);
   renderOutbound(it);
   if (fresh) { box.scrollTop = 0; $('lb-panel').scrollTop = 0; }
   if (!box.open) {
@@ -297,6 +298,7 @@ function show(it: Item) {
 }
 
 box.addEventListener('close', () => {
+  keepDraft();
   if (history.state?.viewer) history.back(); else history.replaceState(null, '', address());
   const card = current && cardOf.get(current.id);
   if (card && !card.a.hidden) { card.a.focus({ preventScroll: true }); card.a.scrollIntoView({ block: 'nearest' }); }
@@ -364,6 +366,22 @@ function renderOutbound(it: Item) {
 const rvInput = $<HTMLInputElement>('rv-input');
 let pendingTitle = '';
 function resetNewWork() { pendingTitle = ''; rvInput.value = ''; $('rv-new').hidden = true; $('rv-new-warn').textContent = ''; $('rv-confirm').classList.add('primary'); }
+// Closing (Back, Esc, the button) cannot ask first, so what was typed waits for the next time this picture is opened.
+const drafts = new Map<string, { text: string; asked: string; kind: string }>();
+function keepDraft() {
+  const it = current, text = rvInput.value.trim() || pendingTitle;
+  if (!reviewOn || !it || !text) return;
+  drafts.set(it.id, { text, asked: pendingTitle, kind: $<HTMLSelectElement>('rv-kind').value });
+  toast(`「${text}」還沒加入，打開這張圖可以繼續`, { action: { label: '回到那張', run: () => go(it, 'fresh') } });
+}
+function restoreDraft(it: Item) {
+  const draft = drafts.get(it.id);
+  if (!draft) return;
+  drafts.delete(it.id);
+  rvInput.value = draft.text;
+  $<HTMLSelectElement>('rv-kind').value = draft.kind;
+  if (draft.asked) askNewWork(draft.asked);
+}
 /** A work that was typed but not added yet keeps the owner here until it is added or dropped: it used to vanish without a word. */
 function leaveNewWork(): boolean {
   const left = pendingTitle || rvInput.value.trim();
@@ -464,13 +482,16 @@ function addWorkFromInput() {
   const v = rvInput.value.trim();
   if (!v || !current) return;
   const hit = works.find((w) => w.title.toLowerCase() === v.toLowerCase() || w.id === v.toLowerCase());
-  if (hit) { resetNewWork(); rvInput.blur(); addWork(current, hit.id); return; }
+  if (hit) { resetNewWork(); drafts.delete(current.id); rvInput.blur(); addWork(current, hit.id); return; }
+  askNewWork(v);
+  $('rv-new').scrollIntoView({ block: 'nearest' });
+  $('rv-kind').focus();
+}
+function askNewWork(v: string) {
   pendingTitle = v;
   $('rv-new-title').textContent = v;
   $('rv-new').hidden = false;
   $('rv-confirm').classList.remove('primary');   // one green button at a time: the open question comes first
-  $('rv-new').scrollIntoView({ block: 'nearest' });
-  $('rv-kind').focus();
 }
 async function createWork() {
   if (!current || !pendingTitle) return;
@@ -481,6 +502,7 @@ async function createWork() {
     if (!works.some((x) => x.id === w.id)) works.push({ id: w.id, title: w.title, kind: w.kind, count: 0 });
     workTitle.set(w.id, w.title);
     drawWorkList();
+    drafts.delete(it.id);
     if (current === it) resetNewWork();
     rvInput.blur();
     addWork(it, w.id);

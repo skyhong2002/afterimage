@@ -22,7 +22,7 @@ const via = (url: string) => url.includes('.donmai.us/') ? `/api/discover/img?u=
 const preview = (p: Picture) => via(p.preview_url || p.thumb_url);
 const collection = (id: string) => '/#' + encodeURIComponent(id);
 
-function picture(p: Picture, title: string, open: () => void) {
+function picture(p: Picture, title: string, open: () => void, appeared: () => void) {
   const frame = el('button', { type: 'button', onclick: open, 'aria-label': `放大查看「${title}」`, 'aria-haspopup': 'dialog' });
   frame.className = 'picture';
   if (p.width && p.height) {
@@ -39,6 +39,7 @@ function picture(p: Picture, title: string, open: () => void) {
       frame.append(el('span', { className: 'dim' }, '預覽圖載入失敗'));
     }
   };
+  img.onload = appeared;
   img.src = preview(p);
   frame.append(img);
   return frame;
@@ -101,12 +102,12 @@ type Decision = 'accept' | 'reject' | 'restore';
 type Card = {
   c: Candidate; view: Tab; query?: Query; node: HTMLElement; note: HTMLElement;
   yes: HTMLButtonElement; no?: HTMLButtonElement; previewOnly: boolean; imported?: string; undoable?: boolean;
-  settled?: Outcome; adding?: boolean; near?: Near; force: boolean; failure?: { action: Decision; message: string; gone?: boolean };
+  settled?: Outcome; adding?: boolean; appeared?: boolean; coveredBy?: string; near?: Near; force: boolean; failure?: { action: Decision; message: string; gone?: boolean };
 };
 // A decided card stays where it is, dimmed, with its own way back. Nothing moves, so the next picture is where the eye left it.
-type Outcome = 'skipped' | 'rejected' | 'accepted' | 'restored';
+type Outcome = 'skipped' | 'rejected' | 'accepted' | 'restored' | 'covered';
 const OUTCOME: Record<Outcome, string> = {
-  skipped: '滑過，不要了', rejected: '不要了', accepted: '已加入', restored: '已復原',
+  skipped: '滑過，不要了', rejected: '不要了', accepted: '已加入', restored: '已復原', covered: '這部作品有桌布了',
 };
 const cards = new Map<string, Card>();
 const rejected = new Map<string, Card>();
@@ -173,7 +174,10 @@ function makeCard(data: { view: 'feed' | 'rejected'; item: Candidate } | { view:
   } else actions.append(yes);
   if (no) actions.append(no);
   const node = el('figure', { className: it ? 'card scard' : 'card', 'data-id': c.id },
-    picture(c, c.work, () => openViewer(card)), caption, actions);
+    picture(c, c.work, () => openViewer(card), () => {
+      card.appeared = true;
+      if (view === 'feed' && !card.settled && active()) { watcher.unobserve(card.node); watcher.observe(card.node); }   // measure again: the time starts now
+    }), caption, actions);
   const card: Card = { c, node, note, yes, no, view, previewOnly,
     query: data.view === 'search' ? data.query : undefined, imported: it?.imported ?? undefined,
     near: it?.have ?? it?.similar ?? undefined, force: !!it?.have };
@@ -317,7 +321,8 @@ function feedState() {
 function updateFeed() {
   queueSweep();
   updatePosition();
-  $('feed-tools').hidden = exhausted && !live().length && !filters().size;
+  $('feed-tools').hidden = exhausted && !cards.size && !filters().size;
+  placeProgress();   // with nothing to filter, the filter panel is not there to hold it
   if (loading) return;
   const status = $('feed-status');
   if (feedError || exhausted) {
@@ -388,9 +393,54 @@ function drawKinds() {
   }
 }
 
+// The same rule as phrase_match in feed.py: does a wallpaper of one work cover the other?
+const plain = (title: string) => title.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, ' ').trim();
+function sameWork(a: string, b: string) {
+  const [short, long] = [plain(a), plain(b)].sort((x, y) => x.length - y.length);
+  return !!short && (short === long || (short.length >= 5 && ` ${long} `.includes(` ${short} `)));
+}
+/** With 只看還沒有桌布的作品 on, an import takes the other pictures of that work out of the list: dimmed in place, not rejected. */
+function coverWork(title: string, by: string) {
+  if (!input('f-uncovered').checked) return;
+  for (const card of live()) {
+    if (card.c.id === by || busy.has(card.c.id) || !sameWork(card.c.work, title)) continue;
+    card.coveredBy = by;
+    settle(card, 'covered');
+    countFeed(card.c, -1);
+  }
+  syncFeedCounts();
+}
+/** The import was taken back: its pictures return, unless another import of the same work is still there. */
+function uncoverWork(by: string) {
+  for (const card of cards.values()) {
+    if (card.coveredBy !== by) continue;
+    const other = [...cards.values()].find(x => x.settled === 'accepted' && x.c.id !== by && sameWork(x.c.work, card.c.work));
+    if (other) { card.coveredBy = other.c.id; continue; }
+    unsettle(card);
+    countFeed(card.c, 1);
+  }
+  syncFeedCounts();
+}
+async function syncFeedCounts() {
+  if (!input('f-uncovered').checked) return;
+  const version = generation, params = filters();
+  params.set('limit', '1');
+  try {
+    const page = await api<{ total: number; by_kind: Record<string, number> }>(`/api/discover/feed?${params}`);
+    if (version !== generation) return;
+    feedTotal = page.total;
+    byKind = page.by_kind;
+    drawKinds();
+    updateFeed();
+  } catch { /* the counts made here stay */ }
+}
+
 // Progress includes candidates excluded by the feed. Only the feed can supply chip counts.
 function adjustProgress(c: Candidate, delta: 1 | -1) {
   if (progress) progress.candidates = Math.max(0, progress.candidates + delta);
+  countFeed(c, delta);
+}
+function countFeed(c: Candidate, delta: 1 | -1) {
   if (!cards.has(c.id)) return;
   feedTotal = Math.max(0, feedTotal + delta);
   if (byKind) byKind[c.kind] = Math.max(0, (byKind[c.kind] ?? 0) + delta);
@@ -450,7 +500,7 @@ function scanning() {
 }
 const compact = matchMedia('(max-width: 1120px)');
 function placeProgress() {
-  const host = compact.matches && !$('progress-text').classList.contains('error') ? $('filters') : $('subtitle').closest('.discover-head')!;
+  const host = compact.matches && !$('feed-tools').hidden && !$('progress-text').classList.contains('error') ? $('filters') : $('subtitle').closest('.discover-head')!;
   if ($('progress').parentElement !== host) host.append($('progress'));
 }
 compact.onchange = placeProgress;
@@ -467,7 +517,8 @@ async function refreshProgress() {
       p.current ? `，正在找「${p.current}」` : '', p.eta_minutes ? `，約剩 ${p.eta_minutes >= 90 ? `${Math.round(p.eta_minutes / 60)} 小時` : `${p.eta_minutes} 分鐘`}` : ''));
     $('progress-text').classList.toggle('error', !!p.error);
     placeProgress();
-    if (previous && p.candidates > previous.candidates && exhausted) {
+    // After a failed start there is nothing to compare with: what the page shows is then the measure.
+    if (exhausted && p.candidates > (previous?.candidates ?? live().length)) {
       exhausted = false;
       more();
     } else if (exhausted && !cards.size) updateFeed();
@@ -509,7 +560,7 @@ const watcher = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     const id = (entry.target as HTMLElement).dataset.id!;
     const card = cards.get(id);
-    if (!card || card.node !== entry.target || card.settled || busy.has(id) || asking(card)) continue;
+    if (!card || card.node !== entry.target || card.settled || !card.appeared || busy.has(id) || asking(card)) continue;
     if (entry.intersectionRatio >= 0.6) {
       if (!dwell.has(id) && !looked.has(id)) {
         dwell.set(id, window.setTimeout(() => {
@@ -601,19 +652,20 @@ $('undo-moved').onclick = () => restore(moved());
 // Rejected pictures have their own offset. A restore removes one server row,
 // so the next page starts at the number of cards still in this grid.
 let rejectedHow = '', rejectedTotal = 0;
-let rejectedVersion = 0, rejectedLoading = false, rejectedDone = false;
+let rejectedVersion = 0, rejectedLoading = false, rejectedDone = false, rejectedError = '';
 const rejectedGrid = $('rejected-grid');
 const rejectedStatus = $('rejected-status');
 function resetRejected() {
   rejectedVersion++;
   rejectedLoading = rejectedDone = false;
+  rejectedError = '';
   for (const node of rejectedGrid.children) masonry.unobserve(node);
   rejectedGrid.replaceChildren();
   rejected.clear();
   moreRejected();
 }
 async function moreRejected(): Promise<void> {
-  if (tabName !== 'rejected' || rejectedLoading || rejectedDone) return;
+  if (tabName !== 'rejected' || rejectedLoading || rejectedDone || rejectedError) return;
   const version = rejectedVersion;
   const offset = live(rejected).length;
   rejectedLoading = true;
@@ -624,7 +676,7 @@ async function moreRejected(): Promise<void> {
     const params = new URLSearchParams({ limit: '36', offset: String(offset) });
     if (rejectedHow) params.set('how', rejectedHow);
     if (select('r-work').value) params.set('work', select('r-work').value);
-    const page = await api<{ total: number; items: Candidate[]; counts: Record<string, number>; works: { title: string; count: number }[] }>(`/api/discover/rejected?${params}`);
+    const page = await api<RejectedPage>(`/api/discover/rejected?${params}`);
     if (version !== rejectedVersion) return;
     rejectedLoading = false;
     if (offset !== live(rejected).length) return void moreRejected();
@@ -645,21 +697,41 @@ async function moreRejected(): Promise<void> {
   } catch (e) {
     if (version !== rejectedVersion || expired(e)) return;
     rejectedLoading = false;
-    rejectedDone = true;
-    rejectedStatus.replaceChildren(stateBlock({ title: '無法載入不要的圖片', text: explain(e), tone: 'bad',
-      actions: [{ label: '再試一次', primary: true, run: () => { rejectedDone = false; moreRejected(); } }] }));
+    rejectedError = explain(e);
+    rejectedStatus.replaceChildren(stateBlock({ title: '無法載入不要的圖片', text: rejectedError, tone: 'bad',
+      actions: [{ label: '再試一次', primary: true, run: () => { rejectedError = ''; moreRejected(); } }] }));
   }
 }
+/** After a decision in this list: numbers, works and the end of the list as the server has them now. */
+async function syncRejected(delta: 1 | -1) {
+  const version = rejectedVersion;
+  rejectedTotal = Math.max(0, rejectedTotal + delta);
+  updatePosition();
+  try {
+    const params = new URLSearchParams({ limit: '1' });
+    if (rejectedHow) params.set('how', rejectedHow);
+    if (select('r-work').value) params.set('work', select('r-work').value);
+    const page = await api<RejectedPage>(`/api/discover/rejected?${params}`);
+    if (version !== rejectedVersion) return;
+    rejectedTotal = page.total;
+    drawRejectedTools(page.counts, page.works);
+  } catch {
+    if (version === rejectedVersion) for (const n of $('r-how').querySelectorAll('small')) n.textContent = '';   // no number rather than a wrong one
+  }
+  updatePosition();
+}
+type RejectedPage = { total: number; items: Candidate[]; counts: Record<string, number>; works: { title: string; count: number }[] };
 function drawRejectedTools(counts: Record<string, number>, works: { title: string; count: number }[]) {
   for (const b of $('r-how').querySelectorAll('button')) {
     b.setAttribute('aria-pressed', String(b.value === rejectedHow));
     b.querySelector('small')!.textContent = String(counts[b.value || 'all']);
   }
   const field = select('r-work'), keep = field.value;
+  if (keep && !works.some(w => w.title === keep)) works = [...works, { title: keep, count: 0 }];   // still the filter in use
   field.replaceChildren(el('option', { value: '' }, '所有作品'), ...works.map(w => el('option', { value: w.title }, `${w.title}（${w.count}）`)));
   field.value = keep;
   if (field.selectedIndex < 0) field.value = '';
-  $('rejected-tools').hidden = !works.length;
+  $('rejected-tools').hidden = !works.length && !rejectedGrid.childElementCount;
 }
 for (const b of $('r-how').querySelectorAll('button')) b.onclick = () => { rejectedHow = b.value; resetRejected(); };
 $('r-work').onchange = () => resetRejected();
@@ -685,17 +757,22 @@ function settle(card: Card, how: Outcome) {
   for (const child of card.node.children) (child as HTMLElement).inert = true;
   const bar = el('div', { className: 'outcome' }, el('span', { role: 'status' }, OUTCOME[how]));
   if (how === 'accepted') bar.append(el('a', { href: collection(card.imported!) }, '在畫廊查看'));
-  if (how !== 'accepted' || card.undoable) {
-    bar.append(el('button', { className: 'btn rescue', type: 'button', 'aria-label': `復原「${card.c.work}」`, onclick: () => undo(card) }, '復原'));
+  const again = how === 'restored' ? '再次不要' : '復原';   // the way back from a restore is a rejection: it has to say so
+  if (how !== 'covered' && (how !== 'accepted' || card.undoable)) {
+    bar.append(el('button', { className: 'btn rescue', type: 'button', 'aria-label': `${again}「${card.c.work}」`, onclick: () => undo(card) }, again));
   }
   card.node.append(bar);
-  if (focused && !viewer.open) (bar.querySelector('button, a') as HTMLElement).focus({ preventScroll: true });
+  if (!focused || viewer.open) return;
+  // Not on 再次不要: a second Enter would reject the picture again.
+  const target = how === 'restored' ? bar : bar.querySelector<HTMLElement>('button, a') ?? bar;
+  if (target === bar) bar.tabIndex = -1;
+  target.focus({ preventScroll: true });
 }
 function unsettle(card: Card) {
   if (!card.settled) return;
   const focused = card.node.contains(document.activeElement);
   card.node.classList.remove('settled', card.settled);
-  card.settled = card.imported = undefined;
+  card.settled = card.imported = card.coveredBy = undefined;
   card.node.querySelector('.outcome')?.remove();
   for (const child of card.node.children) (child as HTMLElement).inert = false;
   renderDecision(card);
@@ -736,9 +813,9 @@ async function restore(list: Card[]) {
         unlock(card.c);
         backToFeed(card.c);
         if (card.view === 'rejected') {
-          const next = current === card ? await neighbour(card) : undefined;
           settle(card, 'restored');
-          if (current === card) { if (next) openViewer(next); else closeViewer(); }
+          syncRejected(-1);
+          if (current === card) await moveOn(card);
         }
       }
       pending.splice(0, chunk.length);
@@ -760,10 +837,11 @@ async function rejectAgain(card: Card) {
   try {
     await api('/api/discover/reject', 'POST', { ids: [c.id] });
     unsettle(card);
+    syncRejected(1);
     const shown = cards.get(c.id);
     if (shown) { settle(shown, 'rejected'); adjustProgress(c, -1); }
   } catch (e) {
-    if (!expired(e)) toast(`沒有復原：${explain(e)}`, { tone: 'bad', action: { label: '再試一次', run: () => rejectAgain(card) } });
+    if (!expired(e)) toast(`沒有再次標成「不要」：${explain(e)}`, { tone: 'bad', action: { label: '再試一次', run: () => rejectAgain(card) } });
   } finally { unlock(c); refreshLists(); }
 }
 
@@ -779,6 +857,7 @@ async function undoImport(card: Card) {
       if (!other.settled) renderDecision(other);
     }
     backToFeed(c);
+    uncoverWork(c.id);
   } catch (e) {
     if (!expired(e)) toast(`沒有復原：${explain(e)}`, { tone: 'bad' });
   } finally { unlock(c); refreshLists(); }
@@ -853,12 +932,15 @@ async function decide(card: Card, action: 'accept' | 'reject') {
         if (other.c.id === c.id) Object.assign(other, { imported: result.id, undoable, near: undefined, failure: undefined });
       }
     } else visit.rejected.add(c.id);
-    if (query) return;
-    const next = current === card ? await neighbour(card) : undefined;
+    if (query) {
+      if (result) coverWork(query.workId ? select('into').querySelector(`option[value="${CSS.escape(query.workId)}"]`)!.textContent!.replace('歸入：', '') : query.title, c.id);
+      return;
+    }
     adjustProgress(c, -1);
     settle(card, result ? 'accepted' : 'rejected');
+    if (result) coverWork(c.work, c.id);
     if (current === card) {
-      if (next) openViewer(next); else closeViewer();
+      await moveOn(card);
       // The card with its own way back is behind the viewer, so here the message has to offer it.
       toast(`「${c.work}」${OUTCOME[result ? 'accepted' : 'rejected']}`, { ms: 6000, action: card.undoable || !result ? { label: '復原', run: () => undo(card) } : undefined });
     }
@@ -898,13 +980,29 @@ function loadBehind(card: Card): Promise<void> | undefined {
   if (card.view === 'feed' && !exhausted && !feedError) return more();
   if (card.view === 'rejected' && !rejectedDone) return moreRejected();
 }
+/** The open picture was just decided: go to the next one, at the end of the list to the one before. */
+async function moveOn(card: Card) {
+  const order = () => [...(card.view === 'rejected' ? rejected : cards).values()];
+  const free = (x: Card) => !x.settled && !busy.has(x.c.id);
+  const after = () => { const all = order(); return all.slice(all.indexOf(card) + 1).find(free); };
+  let next = after();
+  if (!next) { await loadBehind(card); next = after(); }   // settled first: only then does the offset match the server
+  next ??= order().filter(free).at(-1);
+  if (current !== card) return;
+  if (next) openViewer(next); else closeViewer();
+}
+const loadError = (card: Card) => card.view === 'feed' ? feedError : card.view === 'rejected' ? rejectedError : '';
 async function neighbour(card: Card, direction = 1): Promise<Card | undefined> {
   const find = () => {
     const list = viewerList(card).filter(x => x === card || !busy.has(x.c.id));
     return list[list.indexOf(card) + direction];
   };
   let next = find();
-  if (!next && direction > 0) { await loadBehind(card); next = find(); }
+  if (!next && direction > 0) {
+    if (card.view === 'feed') feedError = ''; else if (card.view === 'rejected') rejectedError = '';   // asking for the next one is another try
+    await loadBehind(card);
+    next = find();
+  }
   return next ?? undefined;
 }
 
@@ -980,7 +1078,9 @@ async function step(direction: 1 | -1) {
   if (!from) return;
   const next = await neighbour(from, direction);
   if (current !== from) return;
-  if (next) openViewer(next); else toast(direction > 0 ? '這是最後一張' : '這是第一張');
+  if (next) openViewer(next);
+  else if (direction > 0 && loadError(from)) toast(`後面的圖沒有載入：${loadError(from)}`, { tone: 'bad', ms: 20000, action: { label: '再試一次', run: () => step(1) } });
+  else toast(direction > 0 ? '這是最後一張' : '這是第一張');
 }
 pictureMode(viewer);
 $('v-close').onclick = () => closeViewer();
