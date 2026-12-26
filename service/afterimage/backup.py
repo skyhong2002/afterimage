@@ -69,6 +69,9 @@ def snapshot(db_path: Path) -> dict:
         "candidates": _rows(mem, "SELECT * FROM candidates WHERE status != 'new' ORDER BY id"),   # undecided ones are re-found
         "edits": [r for r in _rows(mem, "SELECT * FROM edits ORDER BY id") if keep(r["image_id"])],
     }
+    # The backup branch is public. Keep the decision, but leave browsing behavior on the server.
+    for candidate in snap["candidates"]:
+        candidate.pop("decided_by", None)
     mem.close()
     return snap
 

@@ -587,10 +587,13 @@ def test_a_database_from_before_the_feed_gets_the_new_column_and_keeps_its_rows(
 def test_the_backup_keeps_decisions_but_not_the_candidate_pool(owner, db, tmp_path):
     target(db, "A")
     cand(db, "A", 1, cid="wallhaven:new1")
-    cand(db, "A", 1, cid="wallhaven:rej1", status="rejected")
+    cand(db, "A", 1, cid="wallhaven:rej1")
+    owner.post("/api/discover/reject", json={"ids": ["wallhaven:rej1"], "auto": True})
     cand(db, "A", 1, cid="wallhaven:acc1", status="accepted")
     snap = backup.snapshot(owner.app.state.settings.data_dir / "afterimage.sqlite")
     assert [c["id"] for c in snap["candidates"]] == ["wallhaven:acc1", "wallhaven:rej1"], "undecided ones are found again by the scan"
+    assert all("decided_by" not in c for c in snap["candidates"]), "the public snapshot must not reveal scrolling behavior"
+    assert candidates(db)["wallhaven:rej1"]["decided_by"] == "auto"
 
 
 # ---- the image proxy (some hosts refuse browsers hotlinking from another site) -------------------------------
