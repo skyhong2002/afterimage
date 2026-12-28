@@ -36,7 +36,7 @@ const grid = $('grid'), notice = $('notice'), q = $<HTMLInputElement>('q'), work
 type Card = { it: Item; a: HTMLAnchorElement; cap: HTMLElement };
 let cards: Card[] = [];
 const cardOf = new Map<string, Card>();
-const filter = { device: params.get('device') ?? 'all', emotion: params.get('emotion') ?? '', status: params.get('status') ?? '' };
+const filter = { query: '', device: params.get('device') ?? 'all', emotion: params.get('emotion') ?? '', status: params.get('status') ?? '' };
 type Facet = 'device' | 'emotion' | 'work' | 'status';
 
 const STATUS: Record<string, { label: string; ok: (i: Item) => boolean }> = {
@@ -49,7 +49,7 @@ const STATUS: Record<string, { label: string; ok: (i: Item) => boolean }> = {
 
 /** Does a picture pass every filter? `except` leaves one out, so each control can count what choosing it would show. */
 function passes(it: Item, except?: Facet): boolean {
-  const term = q.value.trim().toLowerCase(), work = workSel.value;
+  const term = filter.query.toLowerCase(), work = workSel.value;
   return (except === 'device' || filter.device === 'all' || it.device === filter.device)
     && (except === 'emotion' || !filter.emotion || it.emotion === filter.emotion)
     && (except === 'work' || !work || (work === '__none' ? !it.works.length : it.works.includes(work)))
@@ -123,11 +123,11 @@ function drawFilters() {
 }
 
 const visible = () => cards.filter((c) => !c.a.hidden).map((c) => c.it);
-const filtering = () => !!(q.value.trim() || workSel.value || filter.emotion || filter.device !== 'all' || filter.status);
+const filtering = () => !!(filter.query || workSel.value || filter.emotion || filter.device !== 'all' || filter.status);
 
 function apply() {
   let n = 0;
-  const term = q.value.trim().toLowerCase();
+  const term = filter.query.toLowerCase();
   for (const c of cards) {
     const ok = passes(c.it); c.a.hidden = !ok; if (!ok) continue;
     n++;
@@ -141,21 +141,22 @@ function apply() {
   notice.replaceChildren(...(n ? [] : [
     filter.status && filter.status !== 'done' && !items.some(STATUS[filter.status].ok)
       ? stateBlock({ title: '沒有要確認的圖', actions: [{ label: '看全部', run: clearFilters, primary: true }] })
-      : stateBlock({ title: '沒有符合的桌布', text: `目前的條件：${describe()}`, actions: [{ label: '清除條件', run: clearFilters, primary: true }] })]));
+      : stateBlock({ title: '沒有符合的桌布', text: `目前的條件：${describe()}`, actions: [{ label: '清除條件', run: clearSearch, primary: true }] })]));
   layout();
   if (!box.open) history.replaceState(history.state, '', address());
 }
 function describe(): string {
-  return [q.value.trim() && `「${q.value.trim()}」`, filter.device !== 'all' && (filter.device === 'phone' ? '手機' : '桌面'), filter.emotion && EMOTIONS[filter.emotion].label,
+  return [filter.query && `「${filter.query}」`, filter.device !== 'all' && (filter.device === 'phone' ? '手機' : '桌面'), filter.emotion && EMOTIONS[filter.emotion].label,
     workSel.value && (workSel.value === '__none' ? '未歸類' : workTitle.get(workSel.value)), filter.status && STATUS[filter.status].label].filter(Boolean).join('、');
 }
-function clearFilters() { q.value = ''; workSel.value = ''; filter.emotion = ''; filter.device = 'all'; filter.status = ''; apply(); }
+function clearFilters() { filter.query = q.value = ''; workSel.value = ''; filter.emotion = ''; filter.device = 'all'; filter.status = ''; apply(); }
+function clearSearch() { clearFilters(); q.focus({ preventScroll: true }); }
 
 /** The address of the wall as it is filtered now, so a reload or a shared link shows the same. */
 function address(hash = ''): string {
   const p = new URLSearchParams();
   if (reviewOn) { p.set('review', '1'); if (filter.status) p.set('status', filter.status); }
-  if (q.value.trim()) p.set('q', q.value.trim());
+  if (filter.query) p.set('q', filter.query);
   if (filter.device !== 'all') p.set('device', filter.device);
   if (filter.emotion) p.set('emotion', filter.emotion);
   if (workSel.value) p.set('work', workSel.value);
@@ -591,6 +592,7 @@ async function load() {
   if (!['desktop', 'phone'].includes(filter.device)) filter.device = 'all';
   if (!reviewOn || !Object.hasOwn(STATUS, filter.status)) filter.status = '';
   q.value = params.get('q') ?? '';
+  filter.query = q.value.trim();
   const work = params.get('work') ?? '';
   if (work === '__none' || workTitle.has(work)) { workSel.append(opt(work, '')); workSel.value = work; }
   const asked = byId.get(location.hash.slice(1));
@@ -599,10 +601,19 @@ async function load() {
   if (asked) go(asked, 'fresh');
 }
 
-q.addEventListener('input', apply);
+// Keep the last committed results and share URL while an IME candidate is being edited.
+function commitQuery(ev: Event) {
+  if (ev instanceof InputEvent && ev.isComposing) return;
+  const query = q.value.trim();
+  if (query === filter.query) return;
+  filter.query = query;
+  apply();
+}
+q.addEventListener('input', commitQuery);
+q.addEventListener('compositionend', commitQuery);
 $('search').addEventListener('submit', (ev) => { ev.preventDefault(); q.blur(); });
 workSel.addEventListener('change', apply);
-$('clear').addEventListener('click', () => { clearFilters(); q.focus({ preventScroll: true }); });
+$('clear').addEventListener('click', clearSearch);
 document.querySelectorAll<HTMLElement>('#device button').forEach((b) => b.addEventListener('click', () => { filter.device = b.dataset.v!; apply(); }));
 $('rvfilter').addEventListener('change', (ev) => { filter.status = (ev.target as HTMLSelectElement).value; apply(); });
 $('rv-start').addEventListener('click', () => { const first = visible().find((i) => !i.reviewed); if (first) go(first, 'fresh'); });
